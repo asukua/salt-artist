@@ -52,7 +52,7 @@ class NativeTrackListBridgeTest {
 
     @Test
     fun unverifiedHostKeepsFallbackWithoutLoadingObfuscatedHostClasses() {
-        val bridge = NativeTrackListBridge(PluginLog(null), verifiedHost = false)
+        val bridge = NativeTrackListBridge(PluginLog(null), profile = null)
         assertNull(bridge.prepare(listOf(track("a")), mapOf("a" to Original("a", "a"))))
     }
 }

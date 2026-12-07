@@ -33,6 +33,7 @@ class ArtistScreenDeps(
     val profiles: ArtistProfileStore,
     val log: PluginLog,
     val directoryTargets: HookTargets.DirectoryTargets? = null,
+    val nativeTrackProfile: HookTargets.NativeTrackProfile? = null,
 ) {
     internal val directory = dev.saltartist.bridge.ArtistDirectoryState(log)
     internal val directoryBrowsing = ArtistDirectoryBrowsing()

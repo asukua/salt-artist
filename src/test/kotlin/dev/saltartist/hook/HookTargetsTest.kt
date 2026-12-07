@@ -11,14 +11,14 @@ import kotlin.test.assertTrue
 class HookTargetsTest {
     @Test
     fun acceptsVerifiedHostVersions() {
-        listOf("1.19.0", "1.19.1", "1.19.2", "1.19.3").forEach { version ->
+        listOf("1.19.0", "1.19.1", "1.19.2", "1.19.3", "1.20.0").forEach { version ->
             assertTrue(HookTargets.isCompatibleHost(version), version)
         }
     }
 
     @Test
     fun acceptsExistingHyphenatedVersionSuffixes() {
-        listOf("1.19.0-Steam", "1.19.1-Steam", "1.19.1-dev-build", "1.19.2-Steam", "1.19.2-dev-build", "1.19.3-Steam").forEach { version ->
+        listOf("1.19.0-Steam", "1.19.1-Steam", "1.19.1-dev-build", "1.19.2-Steam", "1.19.2-dev-build", "1.19.3-Steam", "1.20.0-Steam").forEach { version ->
             assertTrue(HookTargets.isCompatibleHost(version), version)
             assertEquals(HookTargets.forHost(version.substringBefore('-')), HookTargets.forHost(version), version)
         }
@@ -27,7 +27,7 @@ class HookTargetsTest {
     @Test
     fun rejectsUnverifiedVersionsAndMalformedValues() {
         listOf(
-            "1.18.9", "1.19.4", "1.20.0", "2.0.0", "", "1.19", "1.19.2foo",
+            "1.18.9", "1.19.4", "1.20.1", "2.0.0", "", "1.19", "1.19.2foo",
             "v1.19.2", " 1.19.2", "1.19.2 ",
         ).forEach { version ->
             assertFalse(HookTargets.isCompatibleHost(version), version)
@@ -64,6 +64,26 @@ class HookTargetsTest {
         assertEquals("androidx.compose.ui.\u05E6", directory.viewModelClass)
         assertEquals("androidx.compose.ui.\u0C36\$\u0528", directory.readyStateClass)
         assertEquals("\u052A", directory.stateFlowMethod)
+        assertEquals(HookTargets.NativeTrackProfile.SPW_1_19_3, targets.nativeTrackProfile)
+    }
+
+    @Test
+    fun selectsUpdatedHooksAndNativeTrackProfileFor120() {
+        val targets = assertNotNull(HookTargets.forHost("1.20.0"))
+        assertEquals("androidx.compose.ui.\u021D", targets.artistPageClass)
+        assertEquals(listOf(HookTargets.ARTIST_ROUTE_PARAM, "androidx.compose.ui.\u1027"), targets.artistPageParams)
+        assertEquals("androidx.compose.ui.\u025F", targets.artistAvatarClass)
+        assertEquals(HookTargets.NativeTrackProfile.SPW_1_20_0, targets.nativeTrackProfile)
+        val directory = assertNotNull(targets.directory)
+        assertEquals("androidx.compose.ui.\u0116", directory.screenClass)
+        assertEquals("androidx.compose.ui.\u03A3", directory.itemClass)
+        assertEquals("androidx.compose.ui.\u10B6", directory.viewModelClass)
+        assertEquals("androidx.compose.ui.\u0258\$\u0528", directory.readyStateClass)
+        assertEquals("\u052A", directory.stateFlowMethod)
+        assertEquals("androidx.compose.ui.\u067A", directory.navigationTintClass)
+        assertEquals(HookTargets.DIRECTORY_GRID_PARAMS.dropLast(1), directory.gridParams.dropLast(2))
+        assertEquals(listOf("androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow",
+            "kotlin.jvm.functions.Function1"), directory.gridParams.takeLast(2))
     }
 
     @Test
@@ -74,6 +94,8 @@ class HookTargetsTest {
         assertNull(HookTargets.forHostOrIdenticalArchive("1.19.4") { null })
         assertNull(HookTargets.forHostOrIdenticalArchive("invalid") { hash })
         assertEquals(HookTargets.forHost("1.19.3"), HookTargets.forHostOrIdenticalArchive("1.19.3") { error("unnecessary hash") })
+        val hash120 = "b84d89e497ad379bdb4649b789cf384ced44cd3253cc69815239150f388fd9ac"
+        assertEquals(HookTargets.forHost("1.20.0"), HookTargets.forHostOrIdenticalArchive("1.20.1") { hash120 })
     }
 
     @Test

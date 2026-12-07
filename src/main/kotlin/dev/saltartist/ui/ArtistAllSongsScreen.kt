@@ -46,7 +46,7 @@ internal fun ArtistAllSongsScreen(
     val trimmed = query.trim()
     val tracks = remember(model.tracks, trimmed) { filterArtistSongs(model.tracks, trimmed) }
     val native = remember(deps) {
-        NativeTrackListBridge(deps.log, deps.directoryTargets?.screenClass == "androidx.compose.ui.\u0998")
+        NativeTrackListBridge(deps.log, deps.nativeTrackProfile)
     }
     val originals = deps.repository.nativeTracks
     val hostContext = native.hasHostContext()

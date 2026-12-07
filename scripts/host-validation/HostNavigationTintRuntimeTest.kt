@@ -29,9 +29,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
 import dev.saltartist.bridge.ArtistDirectoryThemeBridge
+import dev.saltartist.bridge.HostTypography
 import dev.saltartist.bridge.NavigationBridge
 import dev.saltartist.PluginLog
 import dev.saltartist.hook.HookTargets
@@ -44,16 +47,33 @@ import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.jetbrains.skia.EncodedImageFormat
 
 @OptIn(ExperimentalComposeUiApi::class)
 class HostNavigationTintRuntimeTest {
+    private val latestTheme = System.getProperty("host.version") == "1.20.0"
+    private val directoryTargets = requireNotNull(HookTargets.forHost(System.getProperty("host.version", "1.19.3"))?.directory)
+    private val tintType = Class.forName(requireNotNull(directoryTargets.navigationTintClass))
+    private val configType = Class.forName(if (latestTheme) "com.moriafly.salt.ui.SaltConfigs" else "androidx.compose.ui.\u02E4")
+    private val expectedArchive = File(System.getProperty("host.archive")).canonicalFile
+
+    private fun assertFromHost(type: Class<*>) {
+        assertEquals(expectedArchive, File(type.protectionDomain.codeSource.location.toURI()).canonicalFile)
+    }
+
+    private fun config(dark: Boolean): Any {
+        val indication = Proxy.newProxyInstance(Indication::class.java.classLoader, arrayOf(Indication::class.java)) { _, _, _ -> null }
+        return configType.getConstructor(Boolean::class.javaPrimitiveType, Indication::class.java).newInstance(dark, indication)
+    }
+
     @OptIn(InternalComposeApi::class)
     @Composable
     private fun hostNavigationBackground() {
         val method = remember {
-            Class.forName("androidx.compose.ui.\u06BA").getMethod("\u037F", Float::class.javaPrimitiveType,
+            tintType.getMethod("\u037F", Float::class.javaPrimitiveType,
                 Float::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Modifier::class.java,
                 Composer::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
         }
@@ -61,19 +81,15 @@ class HostNavigationTintRuntimeTest {
     }
 
     @Test fun realHostNavigationTintRestoresBothThemes() {
-        val configType = Class.forName("androidx.compose.ui.\u02E4")
-        val localType = Class.forName("androidx.compose.ui.\u02B6")
-        val expectedArchive = File(System.getProperty("host.archive")).canonicalFile
-        assertEquals(expectedArchive, File(Class.forName("androidx.compose.ui.\u06BA").protectionDomain.codeSource.location.toURI()).canonicalFile)
-        assertEquals(expectedArchive, File(configType.protectionDomain.codeSource.location.toURI()).canonicalFile)
-        @Suppress("UNCHECKED_CAST")
-        val local = localType.getMethod("\u037F").invoke(null) as ProvidableCompositionLocal<Any>
-        val indication = Proxy.newProxyInstance(Indication::class.java.classLoader, arrayOf(Indication::class.java)) { _, _, _ -> null }
+        assertFromHost(tintType)
+        assertFromHost(configType)
+        val theme = ArtistDirectoryThemeBridge()
+        val local = theme.configLocal
         for ((dark, expected) in listOf(false to Color(0x64FFFFFF), true to Color(0x1E3A3A3A))) for (preserve in listOf(false, true)) for (style in DirectoryStyle.entries) {
-            val config = configType.getConstructor(Boolean::class.javaPrimitiveType, Indication::class.java).newInstance(dark, indication)
+            val config = config(dark)
             val scene = ImageComposeScene(120, 100) {
                 CompositionLocalProvider(local provides config) {
-                    val tint = remember { ArtistDirectoryThemeBridge() }.navigationTint(HookTargets.forHost("1.19.3")!!.directory)
+                    val tint = theme.navigationTint(directoryTargets)
                     val base = if (style == DirectoryStyle.CLASSIC) {
                         if (dark) Color(0xFF202020) else Color(0xFFF3F3F3)
                     } else Color(0xFF8FB1DA)
@@ -99,6 +115,39 @@ class HostNavigationTintRuntimeTest {
         }
     }
 
+    @Test fun realHostColorsAndFontFollowCompositionLocals() {
+        val textType = Class.forName(if (latestTheme) "com.moriafly.salt.ui.ContentStyleKt" else "androidx.compose.ui.\u10C7")
+        assertFromHost(textType)
+        @Suppress("UNCHECKED_CAST")
+        val textLocal = textType.getMethod(if (latestTheme) "getLocalTextStyle" else "\u0528")
+            .invoke(null) as ProvidableCompositionLocal<TextStyle>
+        assertSame(textLocal, HostTypography.textStyleLocal)
+        val theme = ArtistDirectoryThemeBridge()
+        val originalConfig = config(false)
+        val dark = mutableStateOf(false)
+        val scene = ImageComposeScene(16, 16) {
+            val currentDark = dark.value
+            val config = remember(currentDark) { theme.configFor(originalConfig, currentDark) }
+            val font = if (currentDark) FontFamily.Monospace else FontFamily.Serif
+            CompositionLocalProvider(theme.configLocal provides config, textLocal provides TextStyle(fontFamily = font)) {
+                assertEquals(currentDark, theme.isDark(theme.configLocal.current))
+                assertFalse(theme.isDark(originalConfig))
+                assertEquals(font, hostFontFamily())
+                val backdrop = theme.background(theme.colorsLocal.current, currentDark)
+                Box(Modifier.fillMaxSize().background(backdrop))
+            }
+        }
+        try {
+            fun renderPixel(time: Long): Int = scene.render(time).use { image ->
+                image.encodeToData(EncodedImageFormat.PNG)!!.use { ImageIO.read(it.bytes.inputStream()).getRGB(8, 8) }
+            }
+            val lightPixel = renderPixel(1_000_000_000L)
+            dark.value = true
+            Snapshot.sendApplyNotifications()
+            assertNotEquals(lightPixel, renderPixel(1_016_666_667L))
+        } finally { scene.close() }
+    }
+
     @Test fun realNavigatorBackStackIsObserved() {
         val artist = Class.forName("com.xuncorp.voxzen.ui.navigation.ScreenRoute\$Artist").getField("INSTANCE").get(null)
         val track = Class.forName("com.xuncorp.voxzen.ui.navigation.ScreenRoute\$Track").getField("INSTANCE").get(null)
@@ -106,12 +155,14 @@ class HostNavigationTintRuntimeTest {
         @Suppress("UNCHECKED_CAST")
         val stack = stackType.getConstructor().newInstance() as MutableList<Any>
         stack.add(artist)
-        val sheetValueType = Class.forName("androidx.compose.ui.\u1077")
-        val inner = Class.forName("androidx.compose.ui.\u1076").getConstructor(sheetValueType, Density::class.java,
+        val sheetType = Class.forName("com.xuncorp.voxzen.ui.component.PlayerSheetState")
+        val sheetConstructor = sheetType.constructors.single()
+        val innerType = sheetConstructor.parameterTypes.single()
+        val sheetValueType = innerType.constructors.single { it.parameterCount == 4 }.parameterTypes.first()
+        val inner = innerType.getConstructor(sheetValueType, Density::class.java,
             AnimationSpec::class.java, Function1::class.java).newInstance(sheetValueType.enumConstants.first(),
             Density(1f), spring<Float>(), { _: Any -> true })
-        val sheetType = Class.forName("com.xuncorp.voxzen.ui.component.PlayerSheetState")
-        val sheet = sheetType.constructors.single().newInstance(inner)
+        val sheet = sheetConstructor.newInstance(inner)
         val navigatorType = Class.forName("com.xuncorp.voxzen.ui.navigation.Navigator")
         val navigator = navigatorType.constructors.single().newInstance(artist, setOf(artist, track), stack, sheet)
         val bridge = NavigationBridge(PluginLog(null))
@@ -124,24 +175,20 @@ class HostNavigationTintRuntimeTest {
     }
 
     @Test fun realHostTransitionHasNoBackgroundBoxOnExit() {
-        val configType = Class.forName("androidx.compose.ui.\u02E4")
+        val theme = ArtistDirectoryThemeBridge()
+        val themeLocal = theme.configLocal
+        val transitionLocalType = Class.forName("androidx.navigation3.ui.LocalNavAnimatedContentScopeKt")
         @Suppress("UNCHECKED_CAST")
-        val themeLocal = Class.forName("androidx.compose.ui.\u02B6").getMethod("\u037F").invoke(null) as ProvidableCompositionLocal<Any>
-        @Suppress("UNCHECKED_CAST")
-        val transitionLocal = Class.forName("androidx.navigation3.ui.LocalNavAnimatedContentScopeKt")
-            .getMethod("getLocalNavAnimatedContentScope").invoke(null) as ProvidableCompositionLocal<Any>
-        val expectedArchive = File(System.getProperty("host.archive")).canonicalFile
-        assertEquals(expectedArchive, File(Class.forName("androidx.navigation3.ui.LocalNavAnimatedContentScopeKt").protectionDomain.codeSource.location.toURI()).canonicalFile)
-        val indication = Proxy.newProxyInstance(Indication::class.java.classLoader, arrayOf(Indication::class.java)) { _, _, _ -> null }
-        val config = configType.getConstructor(Boolean::class.javaPrimitiveType, Indication::class.java).newInstance(true, indication)
+        val transitionLocal = transitionLocalType.getMethod("getLocalNavAnimatedContentScope").invoke(null) as ProvidableCompositionLocal<Any>
+        assertFromHost(transitionLocalType)
+        val config = config(true)
 
         fun frames(pop: Boolean, fixed: Boolean, stepNanos: Long): List<Pair<Int, Int>> {
             val active = mutableStateOf(true)
             val scene = ImageComposeScene(120, 100) {
                 CompositionLocalProvider(themeLocal provides config) {
-                    val theme = remember { ArtistDirectoryThemeBridge() }
                     val navigation = remember { NavigationBridge(PluginLog(null)) }
-                    val hostTint = theme.navigationTint(HookTargets.forHost("1.19.3")!!.directory) ?: Color.Transparent
+                    val hostTint = theme.navigationTint(directoryTargets) ?: Color.Transparent
                     Box(Modifier.fillMaxSize().background(Color(0xFF202020))) {
                         Box(Modifier.fillMaxSize().graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) {
                             hostNavigationBackground()

@@ -1,7 +1,9 @@
-// Run together with verify-artwork.init.gradle and -PhostArchive=<local SPW archive>.
+// Run with -PhostArchive=<local SPW archive> and optionally -PhostVersion=1.20.0.
 allprojects {
     afterEvaluate {
         def hostArchive = providers.gradleProperty('hostArchive')
+        extensions.getByName('kotlin').sourceSets.getByName('test').kotlin.srcDir(file('scripts/host-validation'))
+        dependencies.add('testImplementation', 'org.jetbrains.skiko:skiko-awt:0.150.1')
         tasks.register('verifyHostNavigationTint', Test) {
             dependsOn tasks.named('testClasses')
             testClassesDirs = sourceSets.test.output.classesDirs
@@ -9,6 +11,7 @@ allprojects {
             filter.includeTestsMatching('dev.saltartist.ui.HostNavigationTintRuntimeTest')
             systemProperty 'java.awt.headless', 'true'
             systemProperty 'host.archive', file(hostArchive.get()).canonicalPath
+            systemProperty 'host.version', providers.gradleProperty('hostVersion').getOrElse('1.19.3')
             systemProperty 'skiko.library.path', file(hostArchive.get()).parentFile.canonicalPath
             jvmArgs '--enable-native-access=ALL-UNNAMED'
             testLogging { events 'passed', 'failed'; showStandardStreams = true }

@@ -1,3 +1,21 @@
+# SPW 1.20.0 兼容
+
+Salt Artist 0.3.7 按 Windows Steam 公开分支 build `27144218` 适配。`app/ffmpeg-x64.dll` 共 130,428,457 字节，SHA-256 `b84d89e497ad379bdb4649b789cf384ced44cd3253cc69815239150f388fd9ac`。宿主随 [1.20.0 EA](https://store.steampowered.com/news/app/3009140/view/716797536413681117) 升级到 Workshop API dev25、Compose Multiplatform 1.13.0 和 SaltUI 3.1.0。
+
+- 艺人页、头像和目录的混淆类已重新定位。目录 screen U+0116、item U+03A3、ViewModel U+10B6、Ready U+0258/U+0528、分组 U+0455，仍从 U+052A getter 只读观察 `StateFlow`。备用网格定位签名包含新增的 `LazyLayoutCacheWindow` 参数。
+- 批量下载读取 U+068D 的未筛选艺人流。目录配色和字体使用 1.20.0 保留名称的 SaltUI 类，导航背景叠色从 U+067A 读取。自定义明暗主题保留宿主的 indication。
+- 全部歌曲页和预览行按各自的宿主版本选择原生组件。1.20.0 歌曲菜单使用 SaltUI 的指针定位锚点，原生歌单的壁纸玻璃上下文也纳入检查。播放器、曲库原始 `Track` 查询和导航仍使用通过复核的既有入口。
+
+仍以已有的 Workshop API dev22 和 Compose Multiplatform 1.12.1 编译同一个安装包，兼顾 1.19 系列。1.20.0 的宿主归档保留插件所调用的旧 Compose JVM 签名。本轮通过更新宿主入口与桥接契约接入新增接口，编译依赖仍以最早支持版本为基准。
+
+1.20.0 的字节码复核通过 169 项检查，缓存的 Steam 1.19.1 归档通过 64 项。真实宿主定位器在隔离 JVM 中核对了两个版本的艺人页、头像和目录调用点。新版归档还通过了目录明暗主题、字体、背景过渡、导航栈、原生歌曲分组及菜单状态的隔离验证。动态头图使用新版宿主的 libmpv 软件渲染，连续读取并绘制了 3840×2160 解码帧。实际窗口中的菜单动作、播放、窗口材质以及其他发行渠道仍待实测。
+
+可用实际宿主归档复现主题和导航测试：
+
+```powershell
+.\gradlew.bat -I scripts/verify-host-tint.init.gradle "-PhostArchive=$env:SPW_JAR" "-PhostVersion=1.20.0" verifyHostNavigationTint
+```
+
 # 0.3.4 歌曲界面兼容
 
 本轮在已核实的 1.19.3 profile（艺人目录 screen U+0998）启用原生歌曲列表和右键菜单桥；不根据混淆类仍然存在就向旧宿主或新版本扩展。入口、页面过渡和降级选择的原因见 [0.3.4 设计](artist-design.md#034-歌曲入口动画与原生歌曲交互)。0.3.3 的翻页和独立页历史记录继续保留。
@@ -26,16 +44,16 @@
 
 ## 兼容策略
 
-`HookTargets.forHost()` 按版本选择已核实目标，支持 1.19.0 至 1.19.3 及其 `-` 后缀。未知版本从导航类资源定位宿主归档，不加载目标类，只有整个归档的 SHA-256 与已核实的 Steam 1.19.2 或 1.19.3 归档完全一致时才复用映射；读取失败或其他归档均静默保留原生页。整包变化仍需重新核实；不能仅靠类名存在或部分签名推断职责未变。已登记版本按版本映射，其他渠道仍需核查。
+`HookTargets.forHost()` 按版本选择已核实目标，支持 1.19.0 至 1.19.3、1.20.0 及其 `-` 后缀。未知版本从导航类资源定位宿主归档，不加载目标类，只有整个归档的 SHA-256 与已核实的 Steam 1.19.2、1.19.3 或 1.20.0 归档完全一致时才复用映射；读取失败或其他归档均静默保留原生页。整包变化仍需重新核实；不能仅靠类名存在或部分签名推断职责未变。已登记版本按版本映射，其他渠道仍需核查。
 
 混淆名会随升级变化，旧类也可能仍然存在。1.19.1 中仍可找到 1.19.0 的旧艺人页和 ViewModel 名称，但它们已不对应艺人页，因此不使用“兼容整个 1.19.x”或“类存在即兼容”的判断。
 
-| 目标 | 1.19.0 | 1.19.1 / 1.19.2 | 1.19.3 |
-| --- | --- | --- | --- |
-| 艺人页 | `androidx.compose.ui.ķ` / U+0137 | `androidx.compose.ui.θ` / U+03B8 | U+011A |
-| ViewModel | `androidx.compose.ui.Ź` / U+0179 | `androidx.compose.ui.Ⴉ` / U+10A9 | U+0AA2 |
-| 头像 | `androidx.compose.ui.ș` / U+0219 | `androidx.compose.ui.ࡃ` / U+0843 | U+097E |
-| 方法名 | `Ϳ` / U+037F | `Ϳ` / U+037F | U+037F |
+| 目标 | 1.19.0 | 1.19.1 / 1.19.2 | 1.19.3 | 1.20.0 |
+| --- | --- | --- | --- | --- |
+| 艺人页 | `androidx.compose.ui.ķ` / U+0137 | `androidx.compose.ui.θ` / U+03B8 | U+011A | U+021D |
+| ViewModel | `androidx.compose.ui.Ź` / U+0179 | `androidx.compose.ui.Ⴉ` / U+10A9 | U+0AA2 | U+1027 |
+| 头像 | `androidx.compose.ui.ș` / U+0219 | `androidx.compose.ui.ࡃ` / U+0843 | U+097E | U+025F |
+| 方法名 | `Ϳ` / U+037F | `Ϳ` / U+037F | U+037F | U+037F |
 
 导航调用者为 `com.xuncorp.voxzen.ui.navigation.ComposableSingletons$AppNavigation_desktopKt`。艺人页 JVM 描述符为 `(ScreenRoute$ArtistContent, 对应版ViewModel, Composer, int, int) -> void`；Workshop 参数列表只传前两个业务参数。头像描述符为 `(Artist, Modifier, Composer, int, int) -> void`。
 
@@ -101,7 +119,7 @@
 
 ```powershell
 $env:SPW_JAR = "C:\path\to\Salt Player for Windows\app\ffmpeg-x64.dll"
-python scripts/verify-host.py --jar $env:SPW_JAR --java-home $env:JAVA_HOME --output build/reports/host-compatibility/1.19.3
+python scripts/verify-host.py --jar $env:SPW_JAR --java-home $env:JAVA_HOME --output build/reports/host-compatibility/1.20.0
 ```
 
 输出包含 `evidence.json`、提取的 class 与反汇编；契约不满足时返回非零。新增版本仍需人工对照 `HookTargets` 并做宿主运行检查。提取的宿主 class 不随插件分发。

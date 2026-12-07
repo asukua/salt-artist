@@ -1,9 +1,10 @@
 package dev.saltartist.bridge
 
-import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.foundation.Indication
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composer
 import androidx.compose.runtime.InternalComposeApi
+import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.currentComposer
 import androidx.compose.ui.graphics.Color
 import dev.saltartist.hook.HookTargets
@@ -11,12 +12,24 @@ import dev.saltartist.settings.DirectoryStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
 /** SaltTheme ABI shared by verified directory hosts; never mutate its global config. */
 internal class ArtistDirectoryThemeBridge {
+    private data class ThemeAccess(
+        val configs: ProvidableCompositionLocal<Any>,
+        val colors: ProvidableCompositionLocal<Any>,
+        val isDark: Method,
+        val lightColors: Method,
+        val darkColors: Method,
+        val background: Method,
+        val copy: Method,
+        val indication: Method?,
+    )
+
     private var tintContract: String? = null
-    private var tintMethod: java.lang.reflect.Method? = null
+    private var tintMethod: Method? = null
 
     @OptIn(InternalComposeApi::class)
     @Composable
@@ -46,32 +59,47 @@ internal class ArtistDirectoryThemeBridge {
         val (config, getter) = windowStyle ?: return null
         directoryHostStyle((getter.invoke(config) as Enum<*>).name)
     }.getOrNull()
-    val configLocal: ProvidableCompositionLocal<Any> by lazy {
-        @Suppress("UNCHECKED_CAST")
-        (Class.forName("androidx.compose.ui.\u02B6").getMethod("\u037F").invoke(null) as ProvidableCompositionLocal<Any>)
-    }
-    val colorsLocal: ProvidableCompositionLocal<Any> by lazy {
-        @Suppress("UNCHECKED_CAST")
-        (Class.forName("androidx.compose.ui.\u02B6").getMethod("\u0528").invoke(null) as ProvidableCompositionLocal<Any>)
-    }
 
-    fun isDark(current: Any): Boolean {
-        require(current.javaClass.name == "androidx.compose.ui.\u02E4")
-        return current.javaClass.getMethod("\u037F").invoke(current) as Boolean
-    }
+    val configLocal: ProvidableCompositionLocal<Any> get() = theme.configs
+    val colorsLocal: ProvidableCompositionLocal<Any> get() = theme.colors
+
+    fun isDark(current: Any): Boolean = theme.isDark.invoke(current) as Boolean
 
     fun background(colors: Any, dark: Boolean): Color {
-        require(colors.javaClass.name == "androidx.compose.ui.\u02B4")
-        val palette = colors.javaClass.getMethod(if (dark) "\u0528" else "\u037F").invoke(colors)
-        require(palette.javaClass.name == "androidx.compose.ui.\u0374")
-        return Color((palette.javaClass.getMethod("\u052A").invoke(palette) as Long).toULong())
+        val palette = (if (dark) theme.darkColors else theme.lightColors).invoke(colors)
+        return Color((theme.background.invoke(palette) as Long).toULong())
     }
 
     fun configFor(current: Any, dark: Boolean): Any {
-        require(current.javaClass.name == "androidx.compose.ui.\u02E4")
-        val copy = current.javaClass.getMethod("\u037F", current.javaClass, Boolean::class.javaPrimitiveType)
-        require(Modifier.isStatic(copy.modifiers) && copy.returnType == current.javaClass)
-        return copy.invoke(null, current, dark)
+        val indication = theme.indication ?: return theme.copy.invoke(null, current, dark)
+        return theme.copy.invoke(current, dark, indication.invoke(current))
+    }
+
+    private val theme: ThemeAccess by lazy {
+        val namedTheme = HostReflection.classOrNull("com.moriafly.salt.ui.SaltThemeKt")
+        val named = namedTheme != null
+        val owner = namedTheme ?: Class.forName("androidx.compose.ui.\u02B6")
+        val configs = owner.getMethod(if (named) "access\$getLocalSaltConfigs\$p" else "\u037F")
+        val colors = owner.getMethod(if (named) "access\$getLocalSaltDynamicColors\$p" else "\u0528")
+        val configType = Class.forName(if (named) "com.moriafly.salt.ui.SaltConfigs" else "androidx.compose.ui.\u02E4")
+        val colorsType = Class.forName(if (named) "com.moriafly.salt.ui.SaltDynamicColors" else "androidx.compose.ui.\u02B4")
+        require(listOf(configs, colors).all { Modifier.isStatic(it.modifiers) &&
+            ProvidableCompositionLocal::class.java.isAssignableFrom(it.returnType) })
+        val booleanType = Boolean::class.javaPrimitiveType
+        val isDark = configType.getMethod(if (named) "isDarkTheme" else "\u037F")
+        val light = colorsType.getMethod(if (named) "getLight" else "\u037F")
+        val dark = colorsType.getMethod(if (named) "getDark" else "\u0528")
+        val background = light.returnType.getMethod(if (named) "getBackground-0d7_KjU" else "\u052A")
+        require(isDark.returnType == booleanType && light.returnType == dark.returnType &&
+            background.returnType == Long::class.javaPrimitiveType)
+        val indication = if (named) configType.getMethod("getIndication") else null
+        val copy = if (named) configType.getMethod("copy", booleanType, Indication::class.java)
+            else configType.getMethod("\u037F", configType, booleanType)
+        require(Modifier.isStatic(copy.modifiers) == !named && copy.returnType == configType)
+        require(indication == null || indication.returnType == Indication::class.java)
+        @Suppress("UNCHECKED_CAST")
+        ThemeAccess(configs.invoke(null) as ProvidableCompositionLocal<Any>,
+            colors.invoke(null) as ProvidableCompositionLocal<Any>, isDark, light, dark, background, copy, indication)
     }
 }
 

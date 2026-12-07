@@ -2,7 +2,7 @@
 
 Example (replace both paths with your local installation paths):
   python scripts/verify-host.py --jar "/path/to/SPW/app/ffmpeg-x64.dll" \
-      --java-home "/path/to/jdk-25" --output build/reports/host-compatibility/1.19.2
+      --java-home "/path/to/jdk-25" --output build/reports/host-compatibility/1.20.0
 
 The classpath archive is named ffmpeg-x64.dll in Steam's SPW distribution.
 Only the output directory is written. Exit code 1 means a contract was not verified.
@@ -113,6 +113,12 @@ def main():
         version = re.search(r"-Djpackage\.app-version=([^\r\n]+)", config_path.read_text(encoding="utf-8"))
         report["hostVersion"] = version.group(1) if version else None
         report["configSha256"] = hashlib.sha256(config_path.read_bytes()).hexdigest()
+    profile = (report.get("hostVersion") or "").partition("-")[0]
+    modern = profile == "1.20.0"
+    ui = "androidx/compose/ui/"
+    salt_ui = "com/moriafly/salt/ui/"
+    composer = "Landroidx/compose/runtime/Composer;"
+    local_descriptor = "Landroidx/compose/runtime/ProvidableCompositionLocal;"
 
     def check(name, passed, details=None):
         report["checks"].append({"name": name, "passed": bool(passed), "details": details})
@@ -153,6 +159,9 @@ def main():
         if len(page_refs) == 1:
             page = page_refs[0]
             view_model = PAGE_DESCRIPTOR.fullmatch(page["descriptor"]).group(1)
+            if modern:
+                check("1.20.0 artist page mapping", (page["owner"], page["name"], view_model) ==
+                      (ui + "\u021d", "\u037f", ui + "\u1027"))
             check("artist page public static method", member_exists(page["owner"], page["name"], page["descriptor"], 0x0001 | 0x0008))
             count = len(re.findall(r"^\s+\d+: invokestatic\s+#" + str(page["cpIndex"]) + r"\s", navigation_dump, re.MULTILINE))
             check("one artist page invocation in navigation", count == 1, count)
@@ -164,6 +173,9 @@ def main():
             check("unique artist avatar reference in page", len(avatars) == 1, avatars)
             if len(avatars) == 1:
                 avatar = avatars[0]
+                if modern:
+                    check("1.20.0 artist avatar mapping", (avatar["owner"], avatar["name"]) ==
+                          (ui + "\u025f", "\u037f"))
                 check("avatar public static method", member_exists(avatar["owner"], avatar["name"], avatar["descriptor"], 0x0001 | 0x0008))
                 count = len(re.findall(r"^\s+\d+: invokestatic\s+#" + str(avatar["cpIndex"]) + r"\s", page_dump, re.MULTILINE))
                 check("one avatar invocation in artist page", count == 1, count)
@@ -185,19 +197,22 @@ def main():
                 check("one external avatar item caller", len(item_callers) == 1, item_callers)
                 if len(item_callers) == 1:
                     item = item_callers[0]
+                    if modern:
+                        check("1.20.0 directory item mapping", item["caller"] == ui + "\u03a3")
                     item_dump = dump("artist-item", item["caller"])
                     count = len(re.findall(r"^\s+\d+: invokestatic\s+#" + str(item["cpIndex"]) + r"\s", item_dump, re.MULTILINE))
                     check("one avatar invocation in artist item", count == 1, count)
 
-        if report.get("hostVersion") in ("1.19.1", "1.19.2", "1.19.3"):
-            profiles = {
-                "1.19.1": ("\u0417", "\u05e1", "\u04db$\u0528", "\u09aa"),
-                "1.19.2": ("\u0417", "\u05e1", "\u04db$\u0528", "\u09aa"),
-                "1.19.3": ("\u0998", "\u05e6", "\u0c36$\u0528", "\u06cb"),
-            }
-            directory, vm, ready, group = ("androidx/compose/ui/" + n for n in profiles[report["hostVersion"]])
+        directory_profiles = {
+            "1.19.1": ("\u0417", "\u05e1", "\u04db$\u0528", "\u09aa"),
+            "1.19.2": ("\u0417", "\u05e1", "\u04db$\u0528", "\u09aa"),
+            "1.19.3": ("\u0998", "\u05e6", "\u0c36$\u0528", "\u06cb"),
+            "1.20.0": ("\u0116", "\u10b6", "\u0258$\u0528", "\u0455"),
+        }
+        if profile in directory_profiles:
+            directory, vm, ready, group = (ui + n for n in directory_profiles[profile])
             page_descriptor = "(L" + vm + ";Landroidx/compose/runtime/Composer;II)V"
-            dump("directory-screen-020", directory)
+            directory_hook_dump = dump("directory-screen-020", directory)
             for label, name in (("directory-ready-020", ready), ("directory-group-020", group)):
                 dump(label, name)
                 fields = [m for m in read(name)["members"] if m["kind"] == "field" and not m["access"] & 8 and m["descriptor"] == "Ljava/util/List;"]
@@ -209,6 +224,25 @@ def main():
             if len(directory_refs) == 1:
                 count = len(re.findall(r"^\s+\d+: invokestatic\s+#" + str(directory_refs[0]["cpIndex"]) + r"\s", navigation_dump, re.MULTILINE))
                 check("directory one navigation UI invocation", count == 1, count)
+            if modern:
+                group_signature = ("Ljava/util/List<L" + group + "<").encode("utf-8")
+                check("directory ready list contains the mapped group",
+                      group_signature in archive.read(ready + ".class"))
+                grid_descriptor = ("(Landroidx/compose/foundation/lazy/grid/GridCells;Landroidx/compose/ui/Modifier;"
+                                   "Landroidx/compose/foundation/lazy/grid/LazyGridState;Landroidx/compose/foundation/layout/PaddingValues;Z"
+                                   "Landroidx/compose/foundation/layout/Arrangement$Vertical;Landroidx/compose/foundation/layout/Arrangement$Horizontal;"
+                                   "Landroidx/compose/foundation/gestures/FlingBehavior;ZLandroidx/compose/foundation/OverscrollEffect;"
+                                   "Landroidx/compose/foundation/lazy/layout/LazyLayoutCacheWindow;Lkotlin/jvm/functions/Function1;"
+                                   + composer + "III)V")
+                grid_type = "androidx/compose/foundation/lazy/grid/LazyGridDslKt"
+                grid_refs = [ref for ref in read(directory)["refs"] if ref["owner"] == grid_type and
+                             ref["name"] == "LazyVerticalGrid" and ref["descriptor"] == grid_descriptor]
+                check("directory grid overload with cache window", len(grid_refs) == 1, grid_refs)
+                if len(grid_refs) == 1:
+                    count = len(re.findall(r"^\s+\d+: invokestatic\s+#" + str(grid_refs[0]["cpIndex"]) + r"\s",
+                                           directory_hook_dump, re.MULTILINE))
+                    check("directory grid unique invocation", count == 1, count)
+                    check("directory grid overload public static", member_exists(grid_type, "LazyVerticalGrid", grid_descriptor, 9))
 
         # Verify additive background/batch interfaces alongside the original directory contracts.
         # Discover from source markers/signatures instead of duplicating HookTargets.
@@ -220,7 +254,7 @@ def main():
         if len(directory_screens) == 1:
             directory_name = directory_screens[0]
             directory = read(directory_name)
-            directory_dump = dump("directory-screen", directory_name)
+            dump("directory-screen", directory_name)
             scaffold_pattern = re.compile(r"\(Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Ljava/lang/String;"
                                           r"Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function4;L([^;]+);"
                                           r"Lkotlin/jvm/functions/Function4;Landroidx/compose/runtime/Composer;II\)V\Z")
@@ -228,9 +262,12 @@ def main():
             check("one directory BasicScreenBox callback contract", len(scaffolds) == 1, scaffolds)
             if len(scaffolds) == 1:
                 scaffold = scaffolds[0]
+                options = scaffold_pattern.fullmatch(scaffold["descriptor"]).group(1)
                 dump("directory-scaffold", scaffold["owner"])
-                report["directoryAppearance"] = {"screen": directory_name, "scaffold": scaffold,
-                                                  "options": scaffold_pattern.fullmatch(scaffold["descriptor"]).group(1)}
+                report["directoryAppearance"] = {"screen": directory_name, "scaffold": scaffold, "options": options}
+                if modern:
+                    check("1.20.0 directory scaffold mapping", (scaffold["owner"], scaffold["name"], options) ==
+                          (ui + "\u062b", "\u037f", salt_ui + "screen/BasicScreenStyle"))
             check("directory calls native LazyVerticalGrid", any(ref["owner"] == "androidx/compose/foundation/lazy/grid/LazyGridDslKt"
                                                                   and ref["name"] == "LazyVerticalGrid" for ref in directory["refs"]))
             vm_candidates = [member for member in directory["members"] if member["access"] & 9 == 9 and
@@ -249,23 +286,15 @@ def main():
                          ref["descriptor"] == "()Lkotlinx/coroutines/flow/Flow;"]
                 check("one unfiltered artist repository flow", len(repos) == 1, repos)
                 if len(repos) == 1:
-                    dump("directory-artist-repository", repos[0]["owner"])
-                    report["directoryArtistRepository"] = repos[0]
-            for label, name, method, descriptor in [
-                ("directory-theme-locals", "androidx/compose/ui/\u02b6", "\u037f", "()Landroidx/compose/runtime/ProvidableCompositionLocal;"),
-                ("directory-theme-locals", "androidx/compose/ui/\u02b6", "\u0528", "()Landroidx/compose/runtime/ProvidableCompositionLocal;"),
-                ("directory-theme-configs", "androidx/compose/ui/\u02e4", "\u037f", "(Landroidx/compose/ui/\u02e4;Z)Landroidx/compose/ui/\u02e4;"),
-            ]:
-                dump(label, name)
-                check(label + " ABI", member_exists(name, method, descriptor, 9))
-            for label, name, method, descriptor in [
-                ("directory-theme-configs", "androidx/compose/ui/\u02e4", "\u037f", "()Z"),
-                ("directory-theme-colors", "androidx/compose/ui/\u02b4", "\u037f", "()Landroidx/compose/ui/\u0374;"),
-                ("directory-theme-colors", "androidx/compose/ui/\u02b4", "\u0528", "()Landroidx/compose/ui/\u0374;"),
-                ("directory-theme-palette", "androidx/compose/ui/\u0374", "\u052a", "()J"),
-            ]:
-                dump(label, name)
-                check(label + "." + method + descriptor, member_exists(name, method, descriptor, 1))
+                    repo = repos[0]
+                    dump("directory-artist-repository", repo["owner"])
+                    report["directoryArtistRepository"] = repo
+                    if modern:
+                        companion = repo["owner"] + "$\u037f"
+                        check("1.20.0 artist repository mapping", (repo["owner"], repo["name"]) ==
+                              (ui + "\u068d", "\u0528"))
+                        check("artist repository companion field", member_exists(repo["owner"], "\u037f", "L" + companion + ";", 9))
+                        check("artist repository companion accessor", member_exists(companion, "\u037f", "()L" + repo["owner"] + ";", 9))
 
         contracts = [
             ("playback-controller", "com/xuncorp/voxzen/service/PlaybackController", [
@@ -283,9 +312,29 @@ def main():
                                            ("getName", "()Ljava/lang/String;", 0x0001)]),
             ("album-route", ALBUM_ROUTE, [("<init>", "(Ljava/lang/String;Ljava/lang/String;)V", 0x0001)]),
         ]
-        # Native song components are enabled only for the verified 1.19.3
-        # profile. Keep older profiles' existing verification scope unchanged.
-        if report.get("hostVersion") == "1.19.3":
+        if len(directory_screens) == 1 and not modern:
+            contracts += [
+                ("directory-theme-locals", ui + "\u02b6", [(name, "()" + local_descriptor, 9) for name in ("\u037f", "\u0528")]),
+                ("directory-theme-configs", ui + "\u02e4", [("\u037f", "(L" + ui + "\u02e4;Z)L" + ui + "\u02e4;", 9),
+                                                            ("\u037f", "()Z", 1)]),
+                ("directory-theme-colors", ui + "\u02b4", [(name, "()L" + ui + "\u0374;", 1) for name in ("\u037f", "\u0528")]),
+                ("directory-theme-palette", ui + "\u0374", [("\u052a", "()J", 1)]),
+            ]
+        if modern:
+            playback = "com/xuncorp/voxzen/service/PlaybackController"
+            check("playback prepare/play queue actions", all(member_exists(playback, name, "()V", 1) for name in ("prepare", "play")))
+            workshop_library = ui + "\u0240"
+            dump("workshop-library", workshop_library)
+            check("raw track query on Workshop library implementation",
+                  "com/xuncorp/spw/workshop/api/WorkshopApi$Library" in read(workshop_library)["interfaces"])
+            accessor_descriptor = f"(L{workshop_library};)Lkotlin/jvm/functions/Function1;"
+            accessors = [member for member in read(workshop_library)["members"] if member["kind"] == "method" and
+                         member["access"] & 9 == 9 and member["descriptor"] == accessor_descriptor]
+            check("unique raw library query accessor", len(accessors) == 1, accessors)
+            check("raw library query returns native track list",
+                  b"Continuation<-Ljava/util/List<Lcom/xuncorp/voxzen/data/entity/Track;" in archive.read(workshop_library + ".class"))
+            check("raw track added time getter", member_exists("com/xuncorp/voxzen/data/entity/Track", "getAddedTime", "()J", 1))
+        if profile in ("1.19.3", "1.20.0"):
             app_config = "com/xuncorp/voxzen/util/AppConfig"
             window_style = "com/xuncorp/voxzen/ui/theme/SpwWindowStyle"
             check("host window style singleton", member_exists(app_config, "INSTANCE", "L" + app_config + ";", 9))
@@ -303,53 +352,86 @@ def main():
                   "()Landroidx/compose/runtime/ProvidableCompositionLocal;", 9))
             check("navigation exit alpha label", b"Built-in" in archive.read("androidx/compose/animation/AnimatedVisibilityKt.class") and
                   b" alpha" in archive.read("androidx/compose/animation/EnterExitTransitionKt.class"))
-            ui = "androidx/compose/ui/"
-            composer = "Landroidx/compose/runtime/Composer;"
-            nav_tint, nav_preserve, nav_surface = ui + "\u06ba", ui + "\u018e", ui + "\u092c"
+            nav_tint, nav_preserve, nav_surface, main_surface_name = (
+                ("\u067a", "\u09ac", "\u07dc", "\u044f") if modern else ("\u06ba", "\u018e", "\u092c", "\u0525")
+            )
+            nav_tint, nav_preserve, nav_surface = (ui + n for n in (nav_tint, nav_preserve, nav_surface))
             check("navigation tint getter", member_exists(nav_tint, "\u037f", "(" + composer + ")J", 9) and
                   b"navigationContentBackgroundColor" in archive.read(nav_tint + ".class"))
             check("navigation tint preserve getter", member_exists(nav_preserve, "\u037f", "(" + composer + ")Z", 9) and
                   b"preserveMiniPlayerNavigationBackground" in archive.read(nav_preserve + ".class"))
             check("navigation surface uses host tint", any(ref["owner"] == nav_tint and ref["name"] == "\u037f" and
                   ref["descriptor"] == "(" + composer + ")J" for ref in read(nav_surface)["refs"]))
-            main_surface = read(ui + "\u0525")
+            main_surface = read(ui + main_surface_name)
             check("preserved navigation background uses host tint", any(ref["owner"] == nav_tint and
                   ref["name"] == "\u037f" and ref["descriptor"] == "(FFZLandroidx/compose/ui/Modifier;" + composer + "II)V"
                   for ref in main_surface["refs"]) and any(ref["owner"] == nav_preserve and ref["name"] == "\u037f" and
                   ref["descriptor"] == "(" + composer + ")Z" for ref in main_surface["refs"]))
-            local_descriptor = "Landroidx/compose/runtime/ProvidableCompositionLocal;"
-            native_list = ui + "\u05ea"
-            native_menu = ui + "\u0e09"
-            menu_descriptor = "(L" + ui + "\u05dc;Ljava/util/Set;L" + ui + "\u066f;" + composer + "II)V"
-            list_descriptor = ("(Ljava/util/List;Landroidx/compose/ui/Modifier;L" + ui + "\u049b;ZZZL" + ui + "\u0936;"
-                               "Lkotlin/jvm/functions/Function2;L" + ui + "\u071a;L" + ui + "\u066f;"
-                               "Landroidx/compose/foundation/layout/PaddingValues;" + composer + "III)V")
+            if modern:
+                native_list, native_menu, native_group, group_key = (ui + n for n in ("\u0919", "\u057b", "\u0455", "\u09a2"))
+                list_state, list_state_arg, row_options, header_options, menu_options = (
+                    ui + n for n in ("\u0281", "\u0759", "\u0681", "\u0d2d", "\u017b")
+                )
+                popup_state = salt_ui + "popup/PopupState"
+                popup_anchor = salt_ui + "popup/PopupMenuAnchor"
+                popup_members = [("getExpend", "()Z", 1), ("expend", "()V", 1), ("dismiss", "()V", 1)]
+                menu_anchor_param = "L" + popup_anchor + ";"
+                theme_locals = salt_ui + "SaltThemeKt"
+                theme_types = [salt_ui + n for n in ("SaltConfigs", "SaltDynamicColors", "SaltTextStyles", "SaltDimens",
+                                                     "SaltShapes", "SaltMaterial", "screen/BasicScreenStyle")]
+                theme_accessors = ["access$getLocal" + n.rsplit("/", 1)[-1] + "$p" for n in theme_types]
+                config_descriptor = "L" + theme_types[0] + ";"
+                contracts += [
+                    ("directory-theme-configs", theme_types[0], [("isDarkTheme", "()Z", 1),
+                     ("getIndication", "()Landroidx/compose/foundation/Indication;", 1),
+                     ("copy", "(ZLandroidx/compose/foundation/Indication;)" + config_descriptor, 1)]),
+                    ("directory-theme-colors", theme_types[1], [(n, "()L" + salt_ui + "SaltColors;", 1) for n in ("getLight", "getDark")]),
+                    ("directory-theme-palette", salt_ui + "SaltColors", [("getBackground-0d7_KjU", "()J", 1)]),
+                    ("host-text-style", salt_ui + "ContentStyleKt", [("getLocalTextStyle", "()" + local_descriptor, 9)]),
+                    ("song-popup-anchor", popup_anchor, [("<init>", "()V", 1), ("open", "(Lkotlin/jvm/functions/Function0;)V", 1)]),
+                    ("song-popup-anchor-modifier", popup_anchor + "Kt", [("popupMenuAnchor",
+                     "(Landroidx/compose/ui/Modifier;" + menu_anchor_param + ")Landroidx/compose/ui/Modifier;", 9)]),
+                    ("song-glass-effect", salt_ui + "material/GlassKt", [("getLocalGlassEffect", "()" + local_descriptor, 9)]),
+                    ("song-wallpaper-glass", ui + "\u0aa4", [("\u037f", "()" + local_descriptor, 9)]),
+                ]
+            else:
+                native_list, native_menu, native_group, group_key = (ui + n for n in ("\u05ea", "\u0e09", "\u06cb", "\u03d3"))
+                list_state, list_state_arg, row_options, header_options, menu_options = (
+                    ui + n for n in ("\u049b", "\u019b", "\u0936", "\u071a", "\u066f")
+                )
+                popup_state, menu_anchor_param = ui + "\u05dc", ""
+                popup_members = [("\u037f", "()Z", 1), ("\u0528", "()V", 1), ("\u0529", "()V", 1)]
+                theme_locals = ui + "\u02b6"
+                theme_types = [ui + n for n in ("\u02e4", "\u02b4", "\u02b2", "\u02e1", "\u02ee", "\u07f4", "\u093d")]
+                theme_accessors = ["\u037f", "\u0528", "\u0529", "\u052a", "\u052b", "\u052c", "\u052d"]
+            menu_descriptor = f"(L{popup_state};Ljava/util/Set;L{menu_options};{menu_anchor_param}{composer}II)V"
+            list_descriptor = (f"(Ljava/util/List;Landroidx/compose/ui/Modifier;L{list_state};ZZZL{row_options};"
+                               f"Lkotlin/jvm/functions/Function2;L{header_options};L{menu_options};"
+                               f"Landroidx/compose/foundation/layout/PaddingValues;{composer}III)V")
             check("song list source marker", b"com.xuncorp.voxzen.ui.screen.track.TrackLazyColumn (TrackLazyColumn.kt:" in
                   archive.read(native_list + ".class"))
             check("song menu source marker", b"com.xuncorp.voxzen.ui.screen.track.popupmenu.MultipleTrackPopupMenu (MultipleTrackPopupMenu.kt:" in
                   archive.read(native_menu + ".class"))
             check("song list references native menu", any(ref["owner"] == native_menu and ref["name"] == "\u037f" and
                   ref["descriptor"] == menu_descriptor for ref in read(native_list)["refs"]))
-            check("song no-group key implements track group key", ui + "\u03d3" in read(ui + "\u03d3$\u0528")["interfaces"])
-            theme_types = ["\u02e4", "\u02b4", "\u02b2", "\u02e1", "\u02ee", "\u07f4", "\u093d"]
+            no_group = group_key + "$\u0528"
+            check("song no-group key implements track group key", group_key in read(no_group)["interfaces"])
             for name in theme_types:
-                check("song theme value class " + "/".join(codepoints(name)), read(ui + name)["name"] == ui + name)
-            report["songNative"] = {"profile": "1.19.3", "list": native_list, "menu": native_menu,
-                                    "themeValueTypes": [ui + name for name in theme_types],
+                check("song theme value class " + name, read(name)["name"] == name)
+            report["songNative"] = {"profile": profile, "list": native_list, "menu": native_menu,
+                                    "themeValueTypes": theme_types,
                                     "scope": "Class bytes and ABI only; live CompositionLocals and menu actions require runtime verification"}
             contracts += [
                 ("song-native-list", native_list, [("\u037f", list_descriptor, 9)]),
-                ("song-native-group", ui + "\u06cb", [("<init>", "(Ljava/lang/Object;Ljava/util/List;)V", 1)]),
-                ("song-native-no-group", ui + "\u03d3$\u0528", [("\u037f", "L" + ui + "\u03d3$\u0528;", 9)]),
-                ("song-native-list-state", ui + "\u049b", [("<init>", "(L" + ui + "\u019b;)V", 1)]),
+                ("song-native-group", native_group, [("<init>", "(Ljava/lang/Object;Ljava/util/List;)V", 1)]),
+                ("song-native-no-group", no_group, [("\u037f", "L" + no_group + ";", 9)]),
+                ("song-native-list-state", list_state, [("<init>", "(L" + list_state_arg + ";)V", 1)]),
                 ("song-native-menu", native_menu, [("\u037f", menu_descriptor, 9)]),
-                ("song-native-menu-state", ui + "\u05dc", [("<init>", "(Z)V", 1), ("\u037f", "()Z", 1),
-                                                           ("\u0528", "()V", 1), ("\u0529", "()V", 1)]),
+                ("song-native-menu-state", popup_state, [("<init>", "(Z)V", 1), *popup_members]),
                 ("song-native-track", "com/xuncorp/voxzen/data/entity/Track",
                  [(name, "()Ljava/lang/String;", 1) for name in ["getId", "getTitle", "getArtist", "getAlbum", "getAlbumArtist"]] +
                  [("getDuration", "()J", 1)]),
-                ("song-theme-locals", ui + "\u02b6", [(name, "()" + local_descriptor, 9) for name in
-                    ["\u037f", "\u0528", "\u0529", "\u052a", "\u052b", "\u052c", "\u052d"]]),
+                ("song-theme-locals", theme_locals, [(name, "()" + local_descriptor, 9) for name in theme_accessors]),
                 ("song-view-model-local", ui + "\u052f", [("\u0529", local_descriptor, 2 | 8)]),
                 ("song-saved-state-local", ui + "\u078c", [("\u037f", "()" + local_descriptor, 9)]),
                 ("song-clipboard-local", "androidx/compose/ui/platform/CompositionLocalsKt",

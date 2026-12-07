@@ -2,35 +2,43 @@ package dev.saltartist.bridge
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composer
-import androidx.compose.runtime.CompositionLocal
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.currentComposer
+import androidx.compose.ui.Modifier
 import dev.saltartist.PluginLog
+import dev.saltartist.hook.HookTargets.NativeTrackProfile
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier as JavaModifier
 
 /**
- * SPW 1.19.3's TrackContextMenu, used by preview rows and the plugin fallback
- * list. The native TrackLazyColumn already owns its own context menu.
- *
- * Keep this disabled for other host profiles: a matching obfuscated name alone
- * does not establish that the implementation still has the same responsibility.
+ * The verified host TrackContextMenu for preview rows and the plugin fallback list.
+ * The native TrackLazyColumn already owns its own context menu.
  */
-internal class NativeTrackMenuBridge(private val log: PluginLog, private val enabled: Boolean) {
-    private data class LocalContract(val local: CompositionLocal<Any>, val valueType: Class<*>)
+internal class NativeTrackMenuBridge(private val log: PluginLog, private val profile: NativeTrackProfile?) {
+    private data class AnchorAccess(val constructor: Constructor<*>, val bind: Method, val open: Method) {
+        fun create(): Anchor {
+            val instance = constructor.newInstance()
+            return Anchor(instance, bind.invoke(null, Modifier, instance) as Modifier, open)
+        }
+    }
+
+    internal data class Anchor(val instance: Any, val modifier: Modifier, val open: Method)
+
     private data class Access(
         val render: Method,
         val trackType: Class<*>,
         val state: Constructor<*>,
         val open: Method,
         val close: Method,
-        val locals: List<LocalContract>,
+        val anchor: AnchorAccess?,
+        val locals: List<NativeTrackContext.Local>,
     )
 
     private val access: Access? by lazy {
-        if (!enabled) null else runCatching { inspect() }.getOrElse {
+        val verifiedProfile = profile ?: return@lazy null
+        runCatching { inspect(verifiedProfile) }.getOrElse {
             log.logOnce("native-track-menu-contract", "native song menu unavailable: ${log.describe(it)}")
             null
         }
@@ -42,18 +50,11 @@ internal class NativeTrackMenuBridge(private val log: PluginLog, private val ena
         if (!current.trackType.isInstance(rawTrack)) return null
         return runCatching {
             Handle(current.render, current.state.newInstance(false), current.open, current.close,
-                setOf(rawTrack), { composer -> hasContext(current, composer) }, log)
+                current.anchor?.create(), setOf(rawTrack), current.locals, log)
         }.getOrElse {
             log.logOnce("native-track-menu-state", "native song menu state unavailable: ${log.describe(it)}")
             null
         }
-    }
-
-    @OptIn(InternalComposeApi::class)
-    private fun hasContext(current: Access, composer: Composer): Boolean = current.locals.all { contract ->
-        // consume() can fail in an isolated test or outside the host theme. No
-        // native composable has opened groups yet, so this fallback is safe.
-        runCatching { contract.valueType.isInstance(composer.consume(contract.local)) }.getOrDefault(false)
     }
 
     internal class Handle internal constructor(
@@ -61,17 +62,28 @@ internal class NativeTrackMenuBridge(private val log: PluginLog, private val ena
         private val state: Any,
         private val open: Method,
         private val close: Method,
+        private val anchor: Anchor?,
         private val tracks: Set<Any>,
-        private val hasContext: (Composer) -> Boolean,
+        private val locals: List<NativeTrackContext.Local>,
         private val log: PluginLog,
     ) {
+        val anchorModifier: Modifier get() = anchor?.modifier ?: Modifier
+
         @Volatile
         private var contextReady = false
 
         /** Consume a secondary press only when the native menu can be opened. */
         fun open(): Boolean {
             if (!contextReady) return false
-            return runCatching { open.invoke(state); true }.getOrElse {
+            return runCatching {
+                if (anchor == null) {
+                    open.invoke(state)
+                } else {
+                    val expand: () -> Unit = { open.invoke(state) }
+                    anchor.open.invoke(anchor.instance, expand)
+                }
+                true
+            }.getOrElse {
                 log.logOnce("native-track-menu-open", "native song menu did not open: ${log.describe(it)}")
                 false
             }
@@ -81,7 +93,7 @@ internal class NativeTrackMenuBridge(private val log: PluginLog, private val ena
         @Composable
         fun Content() {
             val composer = currentComposer
-            val ready = hasContext(composer)
+            val ready = locals.all { it.isAvailable(composer) }
             DisposableEffect(this, ready) {
                 contextReady = ready
                 onDispose {
@@ -95,17 +107,46 @@ internal class NativeTrackMenuBridge(private val log: PluginLog, private val ena
             // nested menus and dialogs. Do not wrap it in a second animation.
             // Never catch an invocation failure and compose a fallback here:
             // the native implementation may already have opened Composer groups.
-            render.invoke(null, state, tracks, null, composer, 0, DEFAULT_OPTIONS)
+            if (anchor == null) {
+                render.invoke(null, state, tracks, null, composer, 0, DEFAULT_OPTIONS)
+            } else {
+                render.invoke(null, state, tracks, null, anchor.instance, composer, 0, DEFAULT_OPTIONS)
+            }
         }
     }
 
-    private fun inspect(): Access {
-        fun type(name: String) = checkNotNull(HostReflection.classOrNull(name)) { "missing $name" }
-        fun ui(suffix: String) = type("androidx.compose.ui.$suffix")
-        val trackType = type("com.xuncorp.voxzen.data.entity.Track")
-        val stateType = ui("\u05DC")
-        val render = ui("\u0E09").getDeclaredMethod("\u037F", stateType, Set::class.java,
-            ui("\u066F"), Composer::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+    private fun inspect(profile: NativeTrackProfile): Access {
+        val trackType = NativeTrackContext.type(NativeTrackContext.TRACK)
+        val ui = NativeTrackContext::ui
+        val stateType: Class<*>
+        val render: Method
+        val openName: String
+        val closeName: String
+        val anchor: AnchorAccess?
+        when (profile) {
+            NativeTrackProfile.SPW_1_19_3 -> {
+                stateType = ui("\u05DC")
+                render = ui("\u0E09").getDeclaredMethod("\u037F", stateType, Set::class.java,
+                    ui("\u066F"), Composer::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                openName = "\u0528"
+                closeName = "\u0529"
+                anchor = null
+            }
+            NativeTrackProfile.SPW_1_20_0 -> {
+                stateType = NativeTrackContext.type("$SALT_POPUP.PopupState")
+                val anchorType = NativeTrackContext.type("$SALT_POPUP.PopupMenuAnchor")
+                render = ui("\u057B").getDeclaredMethod("\u037F", stateType, Set::class.java,
+                    ui("\u017B"), anchorType, Composer::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                openName = "expend"
+                closeName = "dismiss"
+                val bind = NativeTrackContext.type("$SALT_POPUP.PopupMenuAnchorKt")
+                    .getMethod("popupMenuAnchor", Modifier::class.java, anchorType)
+                val open = anchorType.getMethod("open", Function0::class.java)
+                require(JavaModifier.isStatic(bind.modifiers) && bind.returnType == Modifier::class.java &&
+                    !JavaModifier.isStatic(open.modifiers) && open.returnType == Void.TYPE)
+                anchor = AnchorAccess(anchorType.getConstructor(), bind, open)
+            }
+        }
         require(JavaModifier.isPublic(render.modifiers) && JavaModifier.isStatic(render.modifiers) &&
             render.returnType == Void.TYPE)
         val state = stateType.getConstructor(Boolean::class.javaPrimitiveType)
@@ -114,41 +155,12 @@ internal class NativeTrackMenuBridge(private val log: PluginLog, private val ena
                 it.returnType == Void.TYPE)
         }
 
-        fun local(owner: Class<*>, name: String, expected: Class<*>): LocalContract {
-            val getter = owner.getMethod(name)
-            require(JavaModifier.isStatic(getter.modifiers) &&
-                CompositionLocal::class.java.isAssignableFrom(getter.returnType))
-            @Suppress("UNCHECKED_CAST")
-            return LocalContract(getter.invoke(null) as CompositionLocal<Any>, expected)
-        }
-
-        // All SaltTheme values used by native submenu/dialog content must exist
-        // before entering TrackContextMenu. These are the 1.19.3 theme locals.
-        val themeLocals = ui("\u02B6")
-        val expectedTypes = listOf("\u02E4", "\u02B4", "\u02B2", "\u02E1", "\u02EE", "\u07F4", "\u093D")
-        val getters = listOf("\u037F", "\u0528", "\u0529", "\u052A", "\u052B", "\u052C", "\u052D")
-        val locals = getters.zip(expectedTypes).map { (getter, expected) ->
-            local(themeLocals, getter, ui(expected))
-        }.toMutableList()
-        locals += local(type("com.xuncorp.voxzen.ui.navigation.AppNavigationKt"), "getLocalNavigator",
-            type("com.xuncorp.voxzen.ui.navigation.Navigator"))
-        locals += local(type("androidx.compose.ui.platform.CompositionLocalsKt"), "getLocalClipboard",
-            type("androidx.compose.ui.platform.Clipboard"))
-        locals += local(ui("\u078C"), "\u037F", type("androidx.savedstate.SavedStateRegistryOwner"))
-
-        // This host exposes only a composable get-current accessor for the VM
-        // owner. Reading its verified Local field avoids entering that accessor.
-        val ownerLocal = ui("\u052F").getDeclaredField("\u0529")
-        require(JavaModifier.isStatic(ownerLocal.modifiers) &&
-            CompositionLocal::class.java.isAssignableFrom(ownerLocal.type))
-        ownerLocal.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        locals += LocalContract(ownerLocal.get(null) as CompositionLocal<Any>,
-            type("androidx.lifecycle.ViewModelStoreOwner"))
-        return Access(render, trackType, state, stateAction("\u0528"), stateAction("\u0529"), locals)
+        return Access(render, trackType, state, stateAction(openName), stateAction(closeName), anchor,
+            NativeTrackContext.locals(profile))
     }
 
     private companion object {
+        const val SALT_POPUP = "com.moriafly.salt.ui.popup"
         // Third business parameter is native TrackContextMenuOptions.
         const val DEFAULT_OPTIONS = 4
     }

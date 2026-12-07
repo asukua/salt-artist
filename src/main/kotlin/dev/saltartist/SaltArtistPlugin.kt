@@ -106,6 +106,7 @@ class SaltArtistPlugin(pluginContext: PluginContext) : SpwPlugin(pluginContext) 
             profiles = ArtistProfileStore(pluginDir, log),
             log = log,
             directoryTargets = targets.directory,
+            nativeTrackProfile = targets.nativeTrackProfile,
         )
         deps = screenDeps
         screenDeps.repository.ensureLoaded()
@@ -220,7 +221,7 @@ class SaltArtistPlugin(pluginContext: PluginContext) : SpwPlugin(pluginContext) 
                 inClass = directory.screenClass,
                 parameter = "content",
                 scopeType = LazyGridScope::class.java,
-                parameterTypes = HookTargets.DIRECTORY_GRID_PARAMS,
+                parameterTypes = directory.gridParams,
                 priority = 100,
             ) { scope, _ ->
                 bridge.reorder(scope, screenDeps.settings.favorites(), screenDeps.settings.read().favoritesFirst)

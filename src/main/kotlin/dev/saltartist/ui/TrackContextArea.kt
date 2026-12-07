@@ -31,7 +31,7 @@ internal fun TrackContextArea(
 ) {
     if (!enabled) { content(); return }
     val bridge = remember(deps) {
-        NativeTrackMenuBridge(deps.log, deps.directoryTargets?.screenClass == "androidx.compose.ui.\u0998")
+        NativeTrackMenuBridge(deps.log, deps.nativeTrackProfile)
     }
     val original = deps.repository.nativeTracks[track.id]
     val nativeMenu = remember(bridge, original) { original?.let(bridge::prepare) }
@@ -59,7 +59,9 @@ internal fun TrackContextArea(
             })
         }
     }) {
-        Box(Modifier.onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) { event ->
+        // SaltUI records the pointer on Initial before the row opens the anchored menu.
+        val anchor = nativeMenu?.anchorModifier ?: Modifier
+        Box(anchor.onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) { event ->
             if (event.changes.none { it.isConsumed } && event.buttons.isSecondaryPressed && nativeMenu?.open() == true) {
                 event.changes.forEach { it.consume() }
             }

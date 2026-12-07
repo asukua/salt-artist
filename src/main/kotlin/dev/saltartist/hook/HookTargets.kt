@@ -8,11 +8,14 @@ package dev.saltartist.hook
  * 这里只存类名字符串；注册 Hook 之前不得用反射预加载转换目标。
  */
 object HookTargets {
+    enum class NativeTrackProfile { SPW_1_19_3, SPW_1_20_0 }
+
     data class HostTargets(
         val artistPageClass: String,
         val artistViewModelClass: String,
         val artistAvatarClass: String,
         val directory: DirectoryTargets? = null,
+        val nativeTrackProfile: NativeTrackProfile? = null,
     ) {
         val artistPageParams: List<String> = listOf(ARTIST_ROUTE_PARAM, artistViewModelClass)
     }
@@ -28,6 +31,7 @@ object HookTargets {
         val readyStateClass: String = "androidx.compose.ui.\u04DB\$\u0528",
         val stateFlowMethod: String = "\u052A",
         val navigationTintClass: String? = null,
+        val gridParams: List<String> = DIRECTORY_GRID_PARAMS,
     )
 
     const val ARTIST_PAGE_METHOD = "\u037F"
@@ -94,6 +98,27 @@ object HookTargets {
                 readyStateClass = "androidx.compose.ui.\u0C36\$\u0528",
                 navigationTintClass = "androidx.compose.ui.\u06BA",
             ),
+            nativeTrackProfile = NativeTrackProfile.SPW_1_19_3,
+        ),
+        "1.20.0" to HostTargets(
+            artistPageClass = "androidx.compose.ui.\u021D",
+            artistViewModelClass = "androidx.compose.ui.\u1027",
+            artistAvatarClass = "androidx.compose.ui.\u025F",
+            directory = DirectoryTargets(
+                screenClass = "androidx.compose.ui.\u0116",
+                itemClass = "androidx.compose.ui.\u03A3",
+                scaffoldClass = "androidx.compose.ui.\u062B",
+                scaffoldOptionsClass = "com.moriafly.salt.ui.screen.BasicScreenStyle",
+                artistRepositoryClass = "androidx.compose.ui.\u068D",
+                viewModelClass = "androidx.compose.ui.\u10B6",
+                readyStateClass = "androidx.compose.ui.\u0258\$\u0528",
+                navigationTintClass = "androidx.compose.ui.\u067A",
+                gridParams = DIRECTORY_GRID_PARAMS.dropLast(1) + listOf(
+                    "androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow",
+                    DIRECTORY_GRID_PARAMS.last(),
+                ),
+            ),
+            nativeTrackProfile = NativeTrackProfile.SPW_1_20_0,
         ),
     )
 
@@ -109,6 +134,7 @@ object HookTargets {
         return when (archiveSha256()) {
             "e616a7b0b297a5843695b4bfb5da9c1cc859a71682cc23674963a7b27b9032c1" -> verifiedHosts["1.19.2"]
             "75eb9f7185acbbb2302fbcf3356d70f08958a410d2eaf32443abedddafa0e9a0" -> verifiedHosts["1.19.3"]
+            "b84d89e497ad379bdb4649b789cf384ced44cd3253cc69815239150f388fd9ac" -> verifiedHosts["1.20.0"]
             else -> null
         }
     }
