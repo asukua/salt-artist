@@ -3,6 +3,7 @@ package dev.saltartist.ui
 import dev.saltartist.PluginLog
 import dev.saltartist.artwork.ArtworkStore
 import dev.saltartist.bridge.NavigationBridge
+import dev.saltartist.bridge.NativeArtistRows
 import dev.saltartist.bridge.PlaybackBridge
 import dev.saltartist.data.ArtistRepository
 import dev.saltartist.settings.ArtistSettings
@@ -35,7 +36,8 @@ class ArtistScreenDeps(
     val directoryTargets: HookTargets.DirectoryTargets? = null,
     val nativeTrackProfile: HookTargets.NativeTrackProfile? = null,
 ) {
-    internal val directory = dev.saltartist.bridge.ArtistDirectoryState(log)
+    internal val artistRows = NativeArtistRows(directoryTargets?.artistWrapperClass)
+    internal val directory = dev.saltartist.bridge.ArtistDirectoryState(log, artistRows)
     internal val directoryBrowsing = ArtistDirectoryBrowsing()
     private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var downloadPreparation: Job? = null
@@ -52,7 +54,7 @@ class ArtistScreenDeps(
                 check(WorkshopApi.manager.isPermissionGranted(com.xuncorp.spw.workshop.api.PluginPermission.LIBRARY_READ)) {
                     "Library read permission is required"
                 }
-                val artists = nativeLibraryArtistNames(target)
+                val artists = nativeLibraryArtistNames(target, artistRows)
                 val started = synchronized(this@ArtistScreenDeps) {
                     coroutineContext.ensureActive()
                     artwork.batchDownloads.start(artists) { name ->

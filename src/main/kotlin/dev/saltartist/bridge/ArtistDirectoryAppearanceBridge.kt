@@ -112,7 +112,10 @@ internal fun directoryHostStyle(name: String): DirectoryStyle? = when (name) {
 }
 
 /** The same unfiltered Artist flow consumed by the native directory ViewModel. */
-internal suspend fun nativeLibraryArtistNames(targets: HookTargets.DirectoryTargets): List<String> = withTimeout(8_000L) {
+internal suspend fun nativeLibraryArtistNames(
+    targets: HookTargets.DirectoryTargets,
+    rows: NativeArtistRows,
+): List<String> = withTimeout(8_000L) {
     val type = Class.forName(targets.artistRepositoryClass)
     val getter = type.getMethod("\u0528")
     val repository = if (Modifier.isStatic(getter.modifiers)) null else {
@@ -121,8 +124,5 @@ internal suspend fun nativeLibraryArtistNames(targets: HookTargets.DirectoryTarg
     }
     val flow = getter.invoke(repository) as? Flow<*> ?: error("Artist flow unavailable")
     val artists = flow.first() as? List<*> ?: error("Artist flow returned no list")
-    artists.map { artist ->
-        require(artist != null && artist.javaClass.name == "com.xuncorp.voxzen.data.entity.Artist")
-        artist.javaClass.getMethod("getName").invoke(artist) as String
-    }.filter(String::isNotBlank)
+    rows.names(artists)
 }

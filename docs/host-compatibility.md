@@ -1,3 +1,13 @@
+# SPW 1.21.0 兼容
+
+Salt Artist 0.3.8 按 Windows Steam 公开分支 build `27756248` 适配。`app/ffmpeg-x64.dll` 共 135,082,127 字节，SHA-256 `a091b9f0abcb58b4a12cd4d86c459024c6eb9ad77328989b05163b4063a3e9d3`。
+
+- 目录页 U+022F、条目 U+0844、ViewModel U+01AA、Ready U+0725/U+0528、分组 U+0E99。仍通过 U+052A 观察 `StateFlow`，导航背景叠色从 U+06B7 读取。
+- 头像首参、目录分组和 U+06C7 返回的完整艺人流都改用 `com.xuncorp.voxzen.data.\u052B`。仅更新类名会导致头像调用定位失败，目录和批量下载也无法直接读取 `getName()`。`NativeArtistRows` 在首次读取时校验 U+037F 的返回类型，取出原始 `Artist` 后再读取姓名、封面和收藏状态。旧版继续直接读取实体。
+- 原生歌曲列表 U+0A28 和菜单 U+0236 仍接收原始 `Track`。歌曲桥保留 1.20.0 的菜单定位方式，按版本读取菜单配置与壁纸玻璃效果。
+
+`scripts/verify-host.py` 在 1.21.0 通过 176 项检查，缓存的 Steam 1.19.1 归档通过 64 项。隔离 JVM 使用两版宿主定位器验证了艺人页、头像和目录调用点，并在 1.21.0 实例化了真实的艺人、包装对象、分组和 Ready 状态。另已核对主题、字体、导航过渡、原生歌曲分组、菜单展开与关闭，并用宿主 libmpv 连续绘制 3840×2160 动态头图。实际窗口中的菜单动作、播放、联网批量下载及其他发行渠道仍待实测。
+
 # SPW 1.20.0 兼容
 
 Salt Artist 0.3.7 按 Windows Steam 公开分支 build `27144218` 适配。`app/ffmpeg-x64.dll` 共 130,428,457 字节，SHA-256 `b84d89e497ad379bdb4649b789cf384ced44cd3253cc69815239150f388fd9ac`。宿主随 [1.20.0 EA](https://store.steampowered.com/news/app/3009140/view/716797536413681117) 升级到 Workshop API dev25、Compose Multiplatform 1.13.0 和 SaltUI 3.1.0。
@@ -9,12 +19,6 @@ Salt Artist 0.3.7 按 Windows Steam 公开分支 build `27144218` 适配。`app/
 仍以已有的 Workshop API dev22 和 Compose Multiplatform 1.12.1 编译同一个安装包，兼顾 1.19 系列。1.20.0 的宿主归档保留插件所调用的旧 Compose JVM 签名。本轮通过更新宿主入口与桥接契约接入新增接口，编译依赖仍以最早支持版本为基准。
 
 1.20.0 的字节码复核通过 169 项检查，缓存的 Steam 1.19.1 归档通过 64 项。真实宿主定位器在隔离 JVM 中核对了两个版本的艺人页、头像和目录调用点。新版归档还通过了目录明暗主题、字体、背景过渡、导航栈、原生歌曲分组及菜单状态的隔离验证。动态头图使用新版宿主的 libmpv 软件渲染，连续读取并绘制了 3840×2160 解码帧。实际窗口中的菜单动作、播放、窗口材质以及其他发行渠道仍待实测。
-
-可用实际宿主归档复现主题和导航测试：
-
-```powershell
-.\gradlew.bat -I scripts/verify-host-tint.init.gradle "-PhostArchive=$env:SPW_JAR" "-PhostVersion=1.20.0" verifyHostNavigationTint
-```
 
 # 0.3.4 歌曲界面兼容
 
@@ -44,18 +48,18 @@ Salt Artist 0.3.7 按 Windows Steam 公开分支 build `27144218` 适配。`app/
 
 ## 兼容策略
 
-`HookTargets.forHost()` 按版本选择已核实目标，支持 1.19.0 至 1.19.3、1.20.0 及其 `-` 后缀。未知版本从导航类资源定位宿主归档，不加载目标类，只有整个归档的 SHA-256 与已核实的 Steam 1.19.2、1.19.3 或 1.20.0 归档完全一致时才复用映射；读取失败或其他归档均静默保留原生页。整包变化仍需重新核实；不能仅靠类名存在或部分签名推断职责未变。已登记版本按版本映射，其他渠道仍需核查。
+`HookTargets.forHost()` 按版本选择已核实目标，支持 1.19.0 至 1.19.3、1.20.0、1.21.0 及其 `-` 后缀。未知版本从导航类资源定位宿主归档，不加载目标类。只有整个归档的 SHA-256 与已核实的 Steam 1.19.2、1.19.3、1.20.0 或 1.21.0 归档完全一致时才复用映射。读取失败或归档不匹配时保留原生页。已登记版本按版本映射，其他渠道仍需核查。
 
 混淆名会随升级变化，旧类也可能仍然存在。1.19.1 中仍可找到 1.19.0 的旧艺人页和 ViewModel 名称，但它们已不对应艺人页，因此不使用“兼容整个 1.19.x”或“类存在即兼容”的判断。
 
-| 目标 | 1.19.0 | 1.19.1 / 1.19.2 | 1.19.3 | 1.20.0 |
-| --- | --- | --- | --- | --- |
-| 艺人页 | `androidx.compose.ui.ķ` / U+0137 | `androidx.compose.ui.θ` / U+03B8 | U+011A | U+021D |
-| ViewModel | `androidx.compose.ui.Ź` / U+0179 | `androidx.compose.ui.Ⴉ` / U+10A9 | U+0AA2 | U+1027 |
-| 头像 | `androidx.compose.ui.ș` / U+0219 | `androidx.compose.ui.ࡃ` / U+0843 | U+097E | U+025F |
-| 方法名 | `Ϳ` / U+037F | `Ϳ` / U+037F | U+037F | U+037F |
+| 目标 | 1.19.0 | 1.19.1 / 1.19.2 | 1.19.3 | 1.20.0 | 1.21.0 |
+| --- | --- | --- | --- | --- | --- |
+| 艺人页 | `androidx.compose.ui.ķ` / U+0137 | `androidx.compose.ui.θ` / U+03B8 | U+011A | U+021D | U+0B24 |
+| ViewModel | `androidx.compose.ui.Ź` / U+0179 | `androidx.compose.ui.Ⴉ` / U+10A9 | U+0AA2 | U+1027 | U+0F00 |
+| 头像 | `androidx.compose.ui.ș` / U+0219 | `androidx.compose.ui.ࡃ` / U+0843 | U+097E | U+025F | U+054C |
+| 方法名 | `Ϳ` / U+037F | `Ϳ` / U+037F | U+037F | U+037F | U+037F |
 
-导航调用者为 `com.xuncorp.voxzen.ui.navigation.ComposableSingletons$AppNavigation_desktopKt`。艺人页 JVM 描述符为 `(ScreenRoute$ArtistContent, 对应版ViewModel, Composer, int, int) -> void`；Workshop 参数列表只传前两个业务参数。头像描述符为 `(Artist, Modifier, Composer, int, int) -> void`。
+导航调用者为 `com.xuncorp.voxzen.ui.navigation.ComposableSingletons$AppNavigation_desktopKt`。艺人页 JVM 描述符为 `(ScreenRoute$ArtistContent, 对应版ViewModel, Composer, int, int) -> void`。头像描述符为 `(艺人数据, Modifier, Composer, int, int) -> void`，其中 1.19 系列和 1.20.0 传 `Artist`，1.21.0 传上文的包装对象。Workshop 参数列表只传前两个业务参数。
 
 ## 界面与播放接入
 
@@ -115,11 +119,14 @@ Salt Artist 0.3.7 按 Windows Steam 公开分支 build `27144218` 适配。`app/
 - 宿主字体桥在独立 JVM 中返回了 1.19.3 实际 LocalTextStyle；Workshop API dev22 的 37 个 class 的公开成员均存在。169 项自动测试及构建通过。上述结果不能替代安装后在宿主界面验证列表、播放、动态视频和字体。
 - 未来版本只在整个归档字节一致时自动复用：旧混淆类残留、局部签名相同都不足以证明调用职责未变，整包变动时保留原生页并仅写日志。
 
-复核脚本只读取归档与 class，并通过 `javap` 反汇编，不加载目标进宿主 JVM。设置 `JAVA_HOME` 为 JDK 25，将路径改为自己的宿主归档：
+## 复核命令
+
+设置 `JAVA_HOME` 为 JDK 25，按实际宿主修改路径和版本。第一条命令用 `javap` 核对归档，第二条在独立 JVM 中复现主题和导航测试。
 
 ```powershell
 $env:SPW_JAR = "C:\path\to\Salt Player for Windows\app\ffmpeg-x64.dll"
-python scripts/verify-host.py --jar $env:SPW_JAR --java-home $env:JAVA_HOME --output build/reports/host-compatibility/1.20.0
+python scripts/verify-host.py --jar $env:SPW_JAR --java-home $env:JAVA_HOME --output build/reports/host-compatibility/1.21.0
+.\gradlew.bat -I scripts/verify-host-tint.init.gradle "-PhostArchive=$env:SPW_JAR" "-PhostVersion=1.21.0" verifyHostNavigationTint
 ```
 
 输出包含 `evidence.json`、提取的 class 与反汇编；契约不满足时返回非零。新增版本仍需人工对照 `HookTargets` 并做宿主运行检查。提取的宿主 class 不随插件分发。

@@ -11,14 +11,15 @@ import kotlin.test.assertTrue
 class HookTargetsTest {
     @Test
     fun acceptsVerifiedHostVersions() {
-        listOf("1.19.0", "1.19.1", "1.19.2", "1.19.3", "1.20.0").forEach { version ->
+        listOf("1.19.0", "1.19.1", "1.19.2", "1.19.3", "1.20.0", "1.21.0").forEach { version ->
             assertTrue(HookTargets.isCompatibleHost(version), version)
         }
     }
 
     @Test
     fun acceptsExistingHyphenatedVersionSuffixes() {
-        listOf("1.19.0-Steam", "1.19.1-Steam", "1.19.1-dev-build", "1.19.2-Steam", "1.19.2-dev-build", "1.19.3-Steam", "1.20.0-Steam").forEach { version ->
+        listOf("1.19.0-Steam", "1.19.1-Steam", "1.19.1-dev-build", "1.19.2-Steam", "1.19.2-dev-build",
+            "1.19.3-Steam", "1.20.0-Steam", "1.21.0-Steam").forEach { version ->
             assertTrue(HookTargets.isCompatibleHost(version), version)
             assertEquals(HookTargets.forHost(version.substringBefore('-')), HookTargets.forHost(version), version)
         }
@@ -27,7 +28,7 @@ class HookTargetsTest {
     @Test
     fun rejectsUnverifiedVersionsAndMalformedValues() {
         listOf(
-            "1.18.9", "1.19.4", "1.20.1", "2.0.0", "", "1.19", "1.19.2foo",
+            "1.18.9", "1.19.4", "1.20.1", "1.21.1", "2.0.0", "", "1.19", "1.19.2foo",
             "v1.19.2", " 1.19.2", "1.19.2 ",
         ).forEach { version ->
             assertFalse(HookTargets.isCompatibleHost(version), version)
@@ -87,6 +88,26 @@ class HookTargetsTest {
     }
 
     @Test
+    fun selectsWrappedArtistsFor121Only() {
+        val host = assertNotNull(HookTargets.forHost("1.21.0-Steam"))
+        assertEquals("androidx.compose.ui.\u0B24", host.artistPageClass)
+        assertEquals(listOf(HookTargets.ARTIST_ROUTE_PARAM, "androidx.compose.ui.\u0F00"), host.artistPageParams)
+        assertEquals("androidx.compose.ui.\u054C", host.artistAvatarClass)
+        assertEquals(listOf("com.xuncorp.voxzen.data.\u052B", "androidx.compose.ui.Modifier"), host.artistAvatarParams)
+        assertEquals(HookTargets.NativeTrackProfile.SPW_1_21_0, host.nativeTrackProfile)
+        val directory = assertNotNull(host.directory)
+        assertEquals("androidx.compose.ui.\u022F", directory.screenClass)
+        assertEquals("androidx.compose.ui.\u0844", directory.itemClass)
+        assertEquals("androidx.compose.ui.\u01AA", directory.viewModelClass)
+        assertEquals("androidx.compose.ui.\u0725\$\u0528", directory.readyStateClass)
+        assertEquals("androidx.compose.ui.\u06C7", directory.artistRepositoryClass)
+        assertEquals("androidx.compose.ui.\u06B7", directory.navigationTintClass)
+        val previous = assertNotNull(HookTargets.forHost("1.20.0"))
+        assertNull(previous.directory?.artistWrapperClass)
+        assertEquals(previous.directory?.gridParams, directory.gridParams)
+    }
+
+    @Test
     fun unknownVersionRequiresAnIdenticalVerifiedArchive() {
         val hash = "75eb9f7185acbbb2302fbcf3356d70f08958a410d2eaf32443abedddafa0e9a0"
         assertEquals(HookTargets.forHost("1.19.3"), HookTargets.forHostOrIdenticalArchive("1.19.4-Steam") { hash })
@@ -96,6 +117,9 @@ class HookTargetsTest {
         assertEquals(HookTargets.forHost("1.19.3"), HookTargets.forHostOrIdenticalArchive("1.19.3") { error("unnecessary hash") })
         val hash120 = "b84d89e497ad379bdb4649b789cf384ced44cd3253cc69815239150f388fd9ac"
         assertEquals(HookTargets.forHost("1.20.0"), HookTargets.forHostOrIdenticalArchive("1.20.1") { hash120 })
+        val hash121 = "a091b9f0abcb58b4a12cd4d86c459024c6eb9ad77328989b05163b4063a3e9d3"
+        assertEquals(HookTargets.forHost("1.21.0"), HookTargets.forHostOrIdenticalArchive("1.21.1") { hash121 })
+        assertNull(HookTargets.forHostOrIdenticalArchive("1.21.1") { "different" })
     }
 
     @Test
@@ -114,7 +138,7 @@ class HookTargetsTest {
         }
         assertEquals(
             listOf("com.xuncorp.voxzen.data.entity.Artist", "androidx.compose.ui.Modifier"),
-            HookTargets.ARTIST_AVATAR_PARAMS,
+            assertNotNull(HookTargets.forHost("1.20.0")).artistAvatarParams,
         )
     }
 

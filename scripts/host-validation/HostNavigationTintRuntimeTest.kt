@@ -54,7 +54,7 @@ import org.jetbrains.skia.EncodedImageFormat
 
 @OptIn(ExperimentalComposeUiApi::class)
 class HostNavigationTintRuntimeTest {
-    private val latestTheme = System.getProperty("host.version") == "1.20.0"
+    private val latestTheme = System.getProperty("host.version") in setOf("1.20.0", "1.21.0")
     private val directoryTargets = requireNotNull(HookTargets.forHost(System.getProperty("host.version", "1.19.3"))?.directory)
     private val tintType = Class.forName(requireNotNull(directoryTargets.navigationTintClass))
     private val configType = Class.forName(if (latestTheme) "com.moriafly.salt.ui.SaltConfigs" else "androidx.compose.ui.\u02E4")

@@ -151,7 +151,7 @@ class SaltArtistPlugin(pluginContext: PluginContext) : SpwPlugin(pluginContext) 
                     className = targets.artistAvatarClass,
                     methodName = HookTargets.ARTIST_AVATAR_METHOD,
                     inClass = targets.artistPageClass,
-                    parameterTypes = HookTargets.ARTIST_AVATAR_PARAMS,
+                    parameterTypes = targets.artistAvatarParams,
                     priority = 200,
                 ) {
                     // 刻意什么都不画
@@ -204,10 +204,10 @@ class SaltArtistPlugin(pluginContext: PluginContext) : SpwPlugin(pluginContext) 
                 className = targets.artistAvatarClass,
                 methodName = HookTargets.ARTIST_AVATAR_METHOD,
                 inClass = directory.itemClass,
-                parameterTypes = HookTargets.ARTIST_AVATAR_PARAMS,
+                parameterTypes = targets.artistAvatarParams,
                 priority = 150,
             ) { call ->
-                ArtistDirectoryAvatar(call.arguments.firstOrNull(), screenDeps)
+                ArtistDirectoryAvatar(screenDeps.artistRows.entity(call.arguments.firstOrNull()), screenDeps)
             }
         }.onSuccess(handles::add).onFailure {
             log.log("directory avatar hook skipped: ${log.describe(it)}")

@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "dev.saltartist"
-version = "0.3.7"
+version = "0.3.8"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_25

@@ -37,7 +37,7 @@ internal object NativeTrackContext {
                 val types = listOf("\u02E4", "\u02B4", "\u02B2", "\u02E1", "\u02EE", "\u07F4", "\u093D")
                 getters.zip(types) { method, type -> getter(owner, method, "$OBFUSCATED_UI.$type") }
             }
-            NativeTrackProfile.SPW_1_20_0 -> {
+            NativeTrackProfile.SPW_1_20_0, NativeTrackProfile.SPW_1_21_0 -> {
                 val owner = type("$SALT_UI.SaltThemeKt")
                 val types = listOf("SaltConfigs", "SaltDynamicColors", "SaltTextStyles", "SaltDimens", "SaltShapes", "SaltMaterial")
                 types.map { getter(owner, "access\$getLocal${it}\$p", "$SALT_UI.$it") } + listOf(

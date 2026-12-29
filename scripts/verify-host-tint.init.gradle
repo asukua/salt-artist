@@ -1,4 +1,4 @@
-// Run with -PhostArchive=<local SPW archive> and optionally -PhostVersion=1.20.0.
+// Run with -PhostArchive=<local SPW archive> and optionally -PhostVersion=1.21.0.
 allprojects {
     afterEvaluate {
         def hostArchive = providers.gradleProperty('hostArchive')

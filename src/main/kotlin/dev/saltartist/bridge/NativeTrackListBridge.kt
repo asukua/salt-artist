@@ -26,7 +26,6 @@ internal class NativeTrackListBridge(private val log: PluginLog, private val pro
         val groupKey: String,
         val rowConfig: String,
         val columns: String,
-        val menuOptions: String,
     )
 
     private data class Access(
@@ -83,8 +82,9 @@ internal class NativeTrackListBridge(private val log: PluginLog, private val pro
 
     private fun inspect(profile: NativeTrackProfile): Access {
         val target = when (profile) {
-            NativeTrackProfile.SPW_1_19_3 -> Target("\u05EA", "\u06CB", "\u049B", "\u03D3", "\u0936", "\u071A", "\u066F")
-            NativeTrackProfile.SPW_1_20_0 -> Target("\u0919", "\u0455", "\u0281", "\u09A2", "\u0681", "\u0D2D", "\u017B")
+            NativeTrackProfile.SPW_1_19_3 -> Target("\u05EA", "\u06CB", "\u049B", "\u03D3", "\u0936", "\u071A")
+            NativeTrackProfile.SPW_1_20_0 -> Target("\u0919", "\u0455", "\u0281", "\u09A2", "\u0681", "\u0D2D")
+            NativeTrackProfile.SPW_1_21_0 -> Target("\u0A28", "\u0E99", "\u0C8F", "\u10B9", "\u03DB", "\u0168")
         }
         val ui = NativeTrackContext::ui
         val listType = ui(target.renderer)
@@ -94,7 +94,7 @@ internal class NativeTrackListBridge(private val log: PluginLog, private val pro
         val render = listType.getDeclaredMethod("\u037F", List::class.java, Modifier::class.java,
             ui(target.state), Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
             Boolean::class.javaPrimitiveType, ui(target.rowConfig), Function2::class.java, ui(target.columns),
-            ui(target.menuOptions), PaddingValues::class.java, Composer::class.java,
+            ui(profile.menuOptions), PaddingValues::class.java, Composer::class.java,
             Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
         require(JavaModifier.isPublic(render.modifiers) && JavaModifier.isStatic(render.modifiers) &&
             render.returnType == Void.TYPE)
@@ -111,8 +111,8 @@ internal class NativeTrackListBridge(private val log: PluginLog, private val pro
                 }
             }
         val locals = NativeTrackContext.locals(profile).toMutableList()
-        if (profile == NativeTrackProfile.SPW_1_20_0) {
-            locals += NativeTrackContext.getter(ui("\u0AA4"), "\u037F", "com.moriafly.salt.ui.material.GlassSource")
+        profile.wallpaperGlass?.let { owner ->
+            locals += NativeTrackContext.getter(ui(owner), "\u037F", "com.moriafly.salt.ui.material.GlassSource")
         }
         return Access(render, trackType, group, noGroup, display, locals)
     }

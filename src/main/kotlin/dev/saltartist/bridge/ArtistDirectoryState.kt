@@ -5,6 +5,7 @@ import dev.saltartist.PluginLog
 import dev.saltartist.am.artistIdentityKey
 import dev.saltartist.data.ArtistTrack
 import dev.saltartist.data.splitArtistNames
+import dev.saltartist.hook.HookTargets
 import dev.saltartist.settings.ArtistDirectoryPreferences
 import dev.saltartist.settings.ArtistDirectorySort
 import java.lang.reflect.Modifier
@@ -18,8 +19,36 @@ import kotlinx.coroutines.CancellationException
 internal data class DirectoryArtist(val name: String, val coverPath: String? = null, val favorite: Boolean = false)
 internal data class DirectoryStats(val tracks: Int = 0, val albums: Int = 0, val added: Long = 0, val coverId: String = "")
 
+/** SPW 1.21 supplies the same wrapped Artist to the grid, its cover and the full repository flow. */
+internal class NativeArtistRows(private val wrapperClass: String? = null) {
+    // Resolve only after hook registration, on the first real row.
+    private val getter by lazy {
+        val type = wrapperClass?.let(HostReflection::classOrNull) ?: return@lazy null
+        runCatching {
+            type.getMethod("\u037F").also {
+                require(!Modifier.isStatic(it.modifiers) && it.returnType.name == HookTargets.ARTIST_ENTITY)
+            }
+        }.getOrNull()
+    }
+
+    fun entity(row: Any?): Any? {
+        if (wrapperClass == null) return row
+        if (row?.javaClass?.name != wrapperClass) return null
+        return HostReflection.invoke(row, getter)
+    }
+
+    fun names(rows: List<*>): List<String> = rows.map { row ->
+        val artist = requireNotNull(entity(row))
+        require(artist.javaClass.name == HookTargets.ARTIST_ENTITY)
+        artist.javaClass.getMethod("getName").invoke(artist) as String
+    }.filter(String::isNotBlank)
+}
+
 /** Read the native ready-state groups; never infer or overwrite the host artist list. */
-internal class ArtistDirectoryState(private val log: PluginLog) {
+internal class ArtistDirectoryState(
+    private val log: PluginLog,
+    private val rows: NativeArtistRows = NativeArtistRows(),
+) {
     private val state = mutableStateOf<List<DirectoryArtist>?>(null)
     val artists: List<DirectoryArtist>? get() = state.value
     private var lastState: Any? = null
@@ -39,7 +68,7 @@ internal class ArtistDirectoryState(private val log: PluginLog) {
 
     fun capture(ready: Any?) {
         if (ready == null || ready === lastState) return
-        runCatching { directoryArtistsFromState(ready) }.onSuccess {
+        runCatching { directoryArtistsFromState(ready, rows) }.onSuccess {
             lastState = ready
             failedState.value = null
             state.value = it
@@ -50,7 +79,7 @@ internal class ArtistDirectoryState(private val log: PluginLog) {
     suspend fun captureAsync(ready: Any?) {
         if (ready == null || ready === lastState) return
         try {
-            val artists = withContext(Dispatchers.Default) { directoryArtistsFromState(ready) }
+            val artists = withContext(Dispatchers.Default) { directoryArtistsFromState(ready, rows) }
             lastState = ready
             failedState.value = null
             state.value = artists
@@ -62,7 +91,7 @@ internal class ArtistDirectoryState(private val log: PluginLog) {
     fun reset() { lastState = null; failedState.value = null; state.value = null }
 }
 
-internal fun directoryArtistsFromState(ready: Any): List<DirectoryArtist> {
+internal fun directoryArtistsFromState(ready: Any, rows: NativeArtistRows = NativeArtistRows()): List<DirectoryArtist> {
     fun listFrom(target: Any): List<*> {
         // Kotlin data classes expose both getter and componentN with the same
         // return type. The verified ready state and group each own one List field.
@@ -73,10 +102,11 @@ internal fun directoryArtistsFromState(ready: Any): List<DirectoryArtist> {
     }
     val groups = listFrom(ready)
     require(groups.size <= 100_000)
-    val names = groups.flatMap { listFrom(checkNotNull(it)) }.map {
-        val name = HostReflection.stringProperty(it, "getName") ?: error("Missing artist name")
-        DirectoryArtist(name, HostReflection.stringProperty(it, "getCover"),
-            runCatching { it?.javaClass?.getMethod("isFavorite")?.invoke(it) as? Boolean }.getOrNull() == true)
+    val names = groups.flatMap { listFrom(checkNotNull(it)) }.map { row ->
+        val artist = requireNotNull(rows.entity(row)) { "Missing artist entity" }
+        val name = HostReflection.stringProperty(artist, "getName") ?: error("Missing artist name")
+        DirectoryArtist(name, HostReflection.stringProperty(artist, "getCover"),
+            runCatching { artist.javaClass.getMethod("isFavorite").invoke(artist) as? Boolean }.getOrNull() == true)
     }
     require(names.size <= 100_000 && names.map { it.name }.distinct().size == names.size)
     return names

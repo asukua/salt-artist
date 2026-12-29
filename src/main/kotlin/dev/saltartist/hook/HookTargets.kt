@@ -8,7 +8,15 @@ package dev.saltartist.hook
  * 这里只存类名字符串；注册 Hook 之前不得用反射预加载转换目标。
  */
 object HookTargets {
-    enum class NativeTrackProfile { SPW_1_19_3, SPW_1_20_0 }
+    enum class NativeTrackProfile(
+        val menu: String,
+        val menuOptions: String,
+        val wallpaperGlass: String? = null,
+    ) {
+        SPW_1_19_3("\u0E09", "\u066F"),
+        SPW_1_20_0("\u057B", "\u017B", "\u0AA4"),
+        SPW_1_21_0("\u0236", "\u10BF", "\u01E9"),
+    }
 
     data class HostTargets(
         val artistPageClass: String,
@@ -18,6 +26,10 @@ object HookTargets {
         val nativeTrackProfile: NativeTrackProfile? = null,
     ) {
         val artistPageParams: List<String> = listOf(ARTIST_ROUTE_PARAM, artistViewModelClass)
+        val artistAvatarParams: List<String> = listOf(
+            directory?.artistWrapperClass ?: ARTIST_ENTITY,
+            "androidx.compose.ui.Modifier",
+        )
     }
 
     /** Optional directory hooks are verified independently from the artist detail page. */
@@ -32,6 +44,7 @@ object HookTargets {
         val stateFlowMethod: String = "\u052A",
         val navigationTintClass: String? = null,
         val gridParams: List<String> = DIRECTORY_GRID_PARAMS,
+        val artistWrapperClass: String? = null,
     )
 
     const val ARTIST_PAGE_METHOD = "\u037F"
@@ -39,10 +52,7 @@ object HookTargets {
         "com.xuncorp.voxzen.ui.navigation.ComposableSingletons\$AppNavigation_desktopKt"
     const val ARTIST_ROUTE_PARAM = "com.xuncorp.voxzen.ui.navigation.ScreenRoute\$ArtistContent"
     const val ARTIST_AVATAR_METHOD = "\u037F"
-    val ARTIST_AVATAR_PARAMS = listOf(
-        "com.xuncorp.voxzen.data.entity.Artist",
-        "androidx.compose.ui.Modifier",
-    )
+    const val ARTIST_ENTITY = "com.xuncorp.voxzen.data.entity.Artist"
     const val DIRECTORY_GRID_CLASS = "androidx.compose.foundation.lazy.grid.LazyGridDslKt"
     const val DIRECTORY_GRID_METHOD = "LazyVerticalGrid"
     val DIRECTORY_GRID_PARAMS = listOf(
@@ -57,6 +67,10 @@ object HookTargets {
         "boolean",
         "androidx.compose.foundation.OverscrollEffect",
         "kotlin.jvm.functions.Function1",
+    )
+    private val gridParamsWithCacheWindow = DIRECTORY_GRID_PARAMS.dropLast(1) + listOf(
+        "androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow",
+        DIRECTORY_GRID_PARAMS.last(),
     )
 
     // Unicode 转义固定码点，避免命令行编码或相似字形导致核对错误。
@@ -113,12 +127,27 @@ object HookTargets {
                 viewModelClass = "androidx.compose.ui.\u10B6",
                 readyStateClass = "androidx.compose.ui.\u0258\$\u0528",
                 navigationTintClass = "androidx.compose.ui.\u067A",
-                gridParams = DIRECTORY_GRID_PARAMS.dropLast(1) + listOf(
-                    "androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow",
-                    DIRECTORY_GRID_PARAMS.last(),
-                ),
+                gridParams = gridParamsWithCacheWindow,
             ),
             nativeTrackProfile = NativeTrackProfile.SPW_1_20_0,
+        ),
+        "1.21.0" to HostTargets(
+            artistPageClass = "androidx.compose.ui.\u0B24",
+            artistViewModelClass = "androidx.compose.ui.\u0F00",
+            artistAvatarClass = "androidx.compose.ui.\u054C",
+            directory = DirectoryTargets(
+                screenClass = "androidx.compose.ui.\u022F",
+                itemClass = "androidx.compose.ui.\u0844",
+                scaffoldClass = "androidx.compose.ui.\u05E6",
+                scaffoldOptionsClass = "com.moriafly.salt.ui.screen.BasicScreenStyle",
+                artistRepositoryClass = "androidx.compose.ui.\u06C7",
+                viewModelClass = "androidx.compose.ui.\u01AA",
+                readyStateClass = "androidx.compose.ui.\u0725\$\u0528",
+                navigationTintClass = "androidx.compose.ui.\u06B7",
+                gridParams = gridParamsWithCacheWindow,
+                artistWrapperClass = "com.xuncorp.voxzen.data.\u052B",
+            ),
+            nativeTrackProfile = NativeTrackProfile.SPW_1_21_0,
         ),
     )
 
@@ -135,6 +164,7 @@ object HookTargets {
             "e616a7b0b297a5843695b4bfb5da9c1cc859a71682cc23674963a7b27b9032c1" -> verifiedHosts["1.19.2"]
             "75eb9f7185acbbb2302fbcf3356d70f08958a410d2eaf32443abedddafa0e9a0" -> verifiedHosts["1.19.3"]
             "b84d89e497ad379bdb4649b789cf384ced44cd3253cc69815239150f388fd9ac" -> verifiedHosts["1.20.0"]
+            "a091b9f0abcb58b4a12cd4d86c459024c6eb9ad77328989b05163b4063a3e9d3" -> verifiedHosts["1.21.0"]
             else -> null
         }
     }

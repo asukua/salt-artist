@@ -126,17 +126,17 @@ internal class NativeTrackMenuBridge(private val log: PluginLog, private val pro
         when (profile) {
             NativeTrackProfile.SPW_1_19_3 -> {
                 stateType = ui("\u05DC")
-                render = ui("\u0E09").getDeclaredMethod("\u037F", stateType, Set::class.java,
-                    ui("\u066F"), Composer::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                render = ui(profile.menu).getDeclaredMethod("\u037F", stateType, Set::class.java,
+                    ui(profile.menuOptions), Composer::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
                 openName = "\u0528"
                 closeName = "\u0529"
                 anchor = null
             }
-            NativeTrackProfile.SPW_1_20_0 -> {
+            NativeTrackProfile.SPW_1_20_0, NativeTrackProfile.SPW_1_21_0 -> {
                 stateType = NativeTrackContext.type("$SALT_POPUP.PopupState")
                 val anchorType = NativeTrackContext.type("$SALT_POPUP.PopupMenuAnchor")
-                render = ui("\u057B").getDeclaredMethod("\u037F", stateType, Set::class.java,
-                    ui("\u017B"), anchorType, Composer::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                render = ui(profile.menu).getDeclaredMethod("\u037F", stateType, Set::class.java,
+                    ui(profile.menuOptions), anchorType, Composer::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
                 openName = "expend"
                 closeName = "dismiss"
                 val bind = NativeTrackContext.type("$SALT_POPUP.PopupMenuAnchorKt")

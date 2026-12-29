@@ -53,6 +53,19 @@ class ArtistDirectoryStateTest {
         assertEquals(listOf("B", "AC/DC", "A"), directoryArtistsFromState(state).map { it.name })
     }
 
+    @Test fun aWrappedHostRejectsUnwrappedRowsInsteadOfUsingAnUnverifiedName() {
+        val raw = Artist("AC/DC")
+        val state = Ready(listOf(Group(listOf(raw))))
+        val rows = NativeArtistRows("com.xuncorp.voxzen.data.\u052B")
+        assertSame(raw, NativeArtistRows().entity(raw))
+        assertNull(rows.entity(raw))
+        assertFails { rows.names(listOf(raw)) }
+        val directory = ArtistDirectoryState(dev.saltartist.PluginLog(null), rows)
+        directory.capture(state)
+        assertNull(directory.artists)
+        assertFalse(directory.isWaitingFor(state, Ready::class.java.name))
+    }
+
     @Test fun filteringAndRemovalPreserveDistinctPunctuationNames() {
         val names = listOf("AC/DC", "AC DC", "Other").map(::DirectoryArtist)
         val prefs = ArtistDirectoryPreferences(hidden = setOf("ac/dc"))
