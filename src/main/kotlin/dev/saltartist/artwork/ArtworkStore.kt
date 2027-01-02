@@ -1,6 +1,7 @@
 package dev.saltartist.artwork
 
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.xuncorp.spw.workshop.api.WorkshopApi
@@ -51,6 +52,7 @@ class ArtworkStore(
     private val pluginDir: File?,
     private val log: PluginLog,
     private val catalog: AppleMusicCatalog? = null,
+    private val autoClearCacheAfter30Days: () -> Boolean = { false },
 ) {
     internal val motionCache = MotionVideoCache(pluginDir, log)
     private val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -66,17 +68,21 @@ class ArtworkStore(
     private val inFlight = ConcurrentHashMap<String, Boolean>()
     internal data class CoverKey(val source: String, val side: Int, val file: File? = null, val hero: Boolean = false)
     private val coverDirectory = pluginDir?.resolve("library-covers")
-    private val covers = DemandArtworkCache<CoverKey, Artwork>(load = ::loadCover)
+    private val covers = DemandArtworkCache<CoverKey, Artwork>(
+        parallelism = Runtime.getRuntime().availableProcessors().coerceIn(2, 4),
+        load = ::loadCover,
+    )
     internal val coverGeneration: Long get() = covers.generation
     internal var libraryCoverSource: (String) -> CompletionStage<ByteArray?> = { WorkshopApi.library.getCoverById(it) }
     private val customPhotoCache = BoundedArtworkCache<String, Artwork>(4)
     private val localPhotoCache = BoundedArtworkCache<String, Artwork>(4)
     private val localLogoCache = BoundedArtworkCache<String, ImageBitmap?>(8)
+    private val localLogoAccentCache = BoundedArtworkCache<String, Color?>(8)
     private val appleCache = BoundedArtworkCache<String, AmArt>(4)
     private val appleInFlight = ConcurrentHashMap<String, Boolean>()
     private val appleCompletedAt = ConcurrentHashMap<String, Long>()
     private val appleRequests = ArtistArtworkRequests()
-    private val directoryAvatars = ArtistAvatarStore(pluginDir, log, catalog)
+    private val directoryAvatars = ArtistAvatarStore(pluginDir, log, catalog, autoClearCacheAfter30Days)
 
     private val photoDir: File? = pluginDir?.let { File(it, "artist-photos") }
 
@@ -86,6 +92,7 @@ class ArtworkStore(
         val avatar: ImageBitmap? = null, val details: AmArtistDetails? = null,
         val motion: AmArtistMotion? = null,
         val incompleteImages: Boolean = false,
+        val logoAccent: Color? = null,
     ) {
         val retryable: Boolean get() = incompleteImages ||
             (hero == null && logo == null && avatar == null && details == null && motion == null)
@@ -94,11 +101,22 @@ class ArtworkStore(
     /** Called on a worker thread before saving an imported logo. */
     fun cacheLocalLogo(file: File): Boolean {
         val key = "${file.absolutePath}|${file.lastModified()}|${file.length()}"
+        var accent: Color? = null
         val image = runCatching {
-            downscale(checkedImage(readLocalImage(file)), MAX_ART_SIDE).toComposeImageBitmap()
+            val bytes = readLocalImage(file)
+            accent = runCatching { paletteThumbnail(bytes)?.let(PaletteExtractor::extractLogoAccent) }.getOrNull()
+            downscale(checkedImage(bytes), MAX_ART_SIDE).toComposeImageBitmap()
         }.onFailure { log.log("custom logo decode failed: ${log.describe(it)}") }.getOrNull()
         localLogoCache[key] = image
+        localLogoAccentCache[key] = accent
         return image != null
+    }
+
+    /** Extract cached accent from a custom local logo, when chromatic. */
+    fun localLogoAccent(file: File?): Color? {
+        if (file == null || !file.isFile) return null
+        val key = "${file.absolutePath}|${file.lastModified()}|${file.length()}"
+        return localLogoAccentCache[key]
     }
 
     /** Logos keep their alpha channel and use a separate cache from photographs. */
@@ -145,6 +163,7 @@ class ArtworkStore(
                     hero = value.hero ?: previous.hero, logo = value.logo ?: previous.logo,
                     avatar = value.avatar ?: previous.avatar, details = value.details ?: previous.details,
                     motion = if (value.hero != null) value.motion else previous.motion,
+                    logoAccent = value.logoAccent ?: previous.logoAccent,
                 )
             }
             if (published && !closed && value.avatar != null) directoryAvatars.warm(artistName, identity)
@@ -259,19 +278,53 @@ class ArtworkStore(
         }
     }
 
+    /**
+     * Background cleanup for caches unused for at least [maxAgeMs] (30 days by default when enabled).
+     * Never deletes user-authored photos, logos, or profiles, and never interrupts an active batch download.
+     */
+    fun pruneExpiredCache(
+        maxAgeMs: Long = AUTO_CLEAR_CACHE_MAX_AGE_MS,
+        now: Long = System.currentTimeMillis(),
+    ): CompletableFuture<Int> {
+        if (closed || batchDownloads.progress.running) return CompletableFuture.completedFuture(0)
+        return appleExecutor.submit(background = true) {
+            if (closed || batchDownloads.progress.running) return@submit 0
+            val cutoff = now - maxAgeMs
+            var deleted = 0
+            coverDirectory?.listFiles()?.forEach { file ->
+                if (file.isFile && !file.name.endsWith(".part") && file.lastModified() in 1L..cutoff && file.delete()) {
+                    deleted++
+                }
+            }
+            deleted += motionCache.pruneExpired(maxAgeMs, now)
+            deleted += catalog?.pruneExpired(maxAgeMs, now) ?: 0
+            if (deleted > 0) {
+                log.log("auto-cleared expired cache entries=$deleted maxAgeDays=${maxAgeMs / 86_400_000L}")
+            }
+            deleted
+        }
+    }
+
     private fun readAppleAssets(name: String, identity: ArtistIdentityPolicy, visual: ArtistVisualPolicy?, meta: AmArtist, network: Boolean,
                                mutateCache: (() -> Unit) -> Unit): AmArt {
         val cat = checkNotNull(catalog)
         fun bytes(file: File?, url: String): ByteArray? = if (network) loadImage(file, url, mutateCache) else file
             ?.takeIf { it.isFile && it.length() in 1..MAX_IMAGE_BYTES.toLong() }
-            ?.let { runCatching { readLocalImage(it) }.getOrNull() }
+            ?.let {
+                touchIfStale(it)
+                runCatching { readLocalImage(it) }.getOrNull()
+            }
         val hero = meta.heroTemplate?.let { template ->
             bytes(cat.heroFile(name, identity, visual), cat.imageUrl(template, meta.heroCrop, 1600, if (meta.heroIsWide) 800 else 1600))
         }?.let { runCatching { decode(it) }.onFailure { mutateCache { cat.heroFile(name, identity, visual)?.delete() } }.getOrNull() }
-        val logo = meta.logoTemplate?.let { template ->
+        val logoBytes = meta.logoTemplate?.let { template ->
             bytes(cat.logoFile(name, identity), cat.imageUrl(template, meta.logoCrop, 1000, 320, "png"))
-        }?.let { runCatching { downscale(checkedImage(it), 1000).toComposeImageBitmap() }
+        }
+        val logo = logoBytes?.let { runCatching { downscale(checkedImage(it), 1000).toComposeImageBitmap() }
             .onFailure { mutateCache { cat.logoFile(name, identity)?.delete() } }.getOrNull() }
+        val logoAccent = if (logo != null) {
+            runCatching { paletteThumbnail(logoBytes)?.let(PaletteExtractor::extractLogoAccent) }.getOrNull()
+        } else null
         val avatar = meta.avatarTemplate?.let { template ->
             bytes(cat.avatarFile(name, identity), cat.imageUrl(template, meta.avatarCrop, 900, 900))
         }?.let { runCatching { downscale(checkedImage(it), 900).toComposeImageBitmap() }
@@ -279,7 +332,8 @@ class ArtworkStore(
         return AmArt(hero, logo, avatar, meta.details, meta.motion,
             incompleteImages = (visual != null && !cat.isVisualFresh(name, identity, visual)) ||
                 (meta.heroTemplate != null && hero == null) ||
-                (meta.logoTemplate != null && logo == null) || (meta.avatarTemplate != null && avatar == null))
+                (meta.logoTemplate != null && logo == null) || (meta.avatarTemplate != null && avatar == null),
+            logoAccent = logoAccent)
     }
 
     /**
@@ -312,6 +366,7 @@ class ArtworkStore(
     private fun loadImage(file: File?, url: String, mutateCache: (() -> Unit) -> Unit): ByteArray? {
         val cat = catalog ?: return null
         if (file != null && file.isFile && file.length() > 0) {
+            touchIfStale(file)
             return runCatching { readLocalImage(file) }.getOrNull()
         }
         val bytes = runCatching { download(url) }.getOrNull() ?: return null
@@ -423,8 +478,13 @@ class ArtworkStore(
             .joinToString("") { "%02x".format(it) }
         val file = coverDirectory?.resolve("$digest-${key.side}.png")
         if (file?.isFile == true) {
-            val cached = runCatching { decode(readLocalImage(file), key.side, blur = key.hero) }.getOrNull()
-            if (cached != null) return@runCatching cached
+            val cached = runCatching {
+                decode(readLocalImage(file), key.side, blur = key.hero, extractPalette = key.hero)
+            }.getOrNull()
+            if (cached != null) {
+                touchIfStale(file)
+                return@runCatching cached
+            }
             context.commit { file.delete() }
         }
         if (!context.current()) return@runCatching null
@@ -433,7 +493,7 @@ class ArtworkStore(
             ?: libraryCoverSource(key.source).toCompletableFuture().get(20, TimeUnit.SECONDS)
         if (!context.current() || bytes == null || bytes.isEmpty()) return@runCatching null
         var encoded: ByteArray? = null
-        val artwork = decode(bytes, key.side, blur = key.hero, thumbnail = { image ->
+        val artwork = decode(bytes, key.side, blur = key.hero, extractPalette = key.hero, thumbnail = { image ->
             if (file != null) encoded = image.encodeToData(EncodedImageFormat.PNG)?.use { it.bytes }
         }) ?: return@runCatching null
         if (file != null && encoded != null) runCatching {
@@ -441,6 +501,13 @@ class ArtworkStore(
         }.onFailure { log.log("cover cache write failed: ${log.describe(it)}") }
         artwork
     }.onFailure { log.log("cover load failed source=${key.source}: ${log.describe(it)}") }.getOrNull()
+
+    private fun touchIfStale(file: File) {
+        val now = System.currentTimeMillis()
+        if (now - file.lastModified() >= TOUCH_INTERVAL_MS) {
+            runCatching { file.setLastModified(now) }
+        }
+    }
 
     private fun clearLibraryCovers(): Int {
         var deleted = 0
@@ -456,6 +523,7 @@ class ArtworkStore(
         customPhotoCache.clear()
         localPhotoCache.clear()
         localLogoCache.clear()
+        localLogoAccentCache.clear()
         appleRequests.clear { appleCache.clear(); appleCompletedAt.clear() }
         directoryAvatars.clear()
         inFlight.clear()
@@ -499,13 +567,12 @@ class ArtworkStore(
     }
 
     private fun decode(bytes: ByteArray, maxSide: Int = MAX_ART_SIDE, blur: Boolean = true,
-                       thumbnail: ((Image) -> Unit)? = null): Artwork? {
+                       extractPalette: Boolean = true, thumbnail: ((Image) -> Unit)? = null): Artwork? {
         if (bytes.isEmpty()) return null
         val encoded = checkedImage(bytes)
         // 艺人写真常见 2000–4000px 的原图，后台先缩到页面需要的尺寸。
-        // 这里必须把原始不透明位图交给 Compose；任何 alpha 淡出都放在 UI 的
-        // 独立过渡层里，否则首屏也会被透明像素和页面底色污染。
-        val original = runCatching { paletteThumbnail(bytes) }.getOrNull()
+        // 歌曲行与目录封面不需要取色与五档模糊，跳过 AWT 二次解码和 HSV 取色可显著降低大曲库 CPU/GC 压力。
+        val original = if (extractPalette) runCatching { paletteThumbnail(bytes) }.getOrNull() else null
         val skia = downscale(encoded, maxSide)
         thumbnail?.invoke(skia)
         val image: ImageBitmap = skia.toComposeImageBitmap()
@@ -560,14 +627,16 @@ class ArtworkStore(
         }
     }
 
-    private companion object {
-        const val EMPTY_RETRY_MS = 60_000L
-        const val BLUR_SAMPLE_SIDE = 480
+    internal companion object {
+        const val AUTO_CLEAR_CACHE_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
+        private const val TOUCH_INTERVAL_MS = 24L * 60 * 60 * 1000
+        private const val EMPTY_RETRY_MS = 60_000L
+        private const val BLUR_SAMPLE_SIDE = 480
 
         /** 交给 UI 的写真最长边（超过就等比缩下来）。 */
-        const val MAX_ART_SIDE = 1600
-        val BLUR_SIGMAS = listOf(2.5f, 5.5f, 9f, 13f, 18f)
-        val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp")
+        private const val MAX_ART_SIDE = 1600
+        private val BLUR_SIGMAS = listOf(2.5f, 5.5f, 9f, 13f, 18f)
+        private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp")
     }
 }
 

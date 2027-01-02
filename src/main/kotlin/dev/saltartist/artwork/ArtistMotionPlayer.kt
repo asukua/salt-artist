@@ -10,10 +10,15 @@ import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -43,7 +48,9 @@ import kotlin.coroutines.EmptyCoroutineContext
 internal fun ArtistMotionSurface(url: String, modifier: Modifier, log: PluginLog,
                                 frameRate: Int = 30, blurProgress: Float = 0f,
                                 resolution: MotionResolution = MotionResolution.FULL_HD,
-                                cache: MotionVideoCache? = null, onFailure: () -> Unit = {}) {
+                                cache: MotionVideoCache? = null,
+                                lowerGlassStart: Float = 1f,
+                                onFailure: () -> Unit = {}) {
     var failed by remember(url, resolution) { mutableStateOf(false) }
     if (failed || !LocalWindowInfo.current.isWindowFocused) return
     val worker = remember(url, frameRate, resolution) { SoftwareMotionWorker() }
@@ -83,6 +90,8 @@ internal fun ArtistMotionSurface(url: String, modifier: Modifier, log: PluginLog
                 var warming = false
                 val pacing = MotionFramePacer(frameRate)
                 while (isActive && !worker.isClosed) {
+                    // A visible hero always advances. Disposing the hero cancels this loop and
+                    // releases the decoder, including when the first catalogue row reaches the top.
                     val frameStarted = System.nanoTime()
                     val frame = try { worker.read() } catch (error: Throwable) {
                         if (!source.cached || cache == null) throw error
@@ -122,25 +131,84 @@ internal fun ArtistMotionSurface(url: String, modifier: Modifier, log: PluginLog
             onFailure()
         } finally { worker.close() }
     }
-    androidx.compose.foundation.Canvas(modifier.graphicsLayer()) {
-        revision // Repaint when a new owned CPU frame is published.
-        frames.useFrame { image ->
-            val scale = maxOf(size.width / image.width, size.height / image.height)
-            val width = image.width * scale
-            val height = image.height * scale
-            drawIntoCanvas { canvas ->
-                val sigma = blurProgress.coerceIn(0f, 1f) * 18f * maxOf(size.width, size.height) / 480f
-                // Ordinary Skia filtering of our owned raster frame, never a video
-                // Surface or a Compose RenderEffect that can outlive a scrolling item.
-                val filter = if (sigma > 0.05f) org.jetbrains.skia.ImageFilter.makeBlur(sigma, sigma, org.jetbrains.skia.FilterTileMode.CLAMP) else null
-                val paint = org.jetbrains.skia.Paint()
-                try {
-                    paint.imageFilter = filter
-                    canvas.nativeCanvas.drawImageRect(image,
-                        org.jetbrains.skia.Rect.makeWH(image.width.toFloat(), image.height.toFloat()),
-                        org.jetbrains.skia.Rect.makeLTRB((size.width-width)/2, 0f, (size.width+width)/2, height),
-                        org.jetbrains.skia.SamplingMode.LINEAR, paint, true)
-                } finally { paint.close(); filter?.close() }
+    val glassStart = lowerGlassStart.coerceIn(0f, 1f)
+    androidx.compose.foundation.layout.Box(modifier) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize().graphicsLayer()) {
+            revision // Repaint when a new owned CPU frame is published.
+            frames.useFrame { image ->
+                val scale = maxOf(size.width / image.width, size.height / image.height)
+                val width = image.width * scale
+                val height = image.height * scale
+                drawIntoCanvas { canvas ->
+                    val sigma = blurProgress.coerceIn(0f, 1f) * 18f * density
+                    val filter = if (sigma > 0.05f) org.jetbrains.skia.ImageFilter.makeBlur(sigma, sigma, org.jetbrains.skia.FilterTileMode.CLAMP) else null
+                    val paint = org.jetbrains.skia.Paint()
+                    try {
+                        paint.imageFilter = filter
+                        canvas.nativeCanvas.drawImageRect(
+                            image,
+                            org.jetbrains.skia.Rect.makeWH(image.width.toFloat(), image.height.toFloat()),
+                            org.jetbrains.skia.Rect.makeLTRB((size.width - width) / 2, 0f, (size.width + width) / 2, height),
+                            org.jetbrains.skia.SamplingMode.LINEAR, paint, true,
+                        )
+                    } finally { paint.close(); filter?.close() }
+                }
+            }
+        }
+        val lowerGlassAlpha = (1f - blurProgress.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        if (glassStart < 0.99f && lowerGlassAlpha > 0.01f) {
+            val span = (1f - glassStart).coerceAtLeast(0.05f)
+            androidx.compose.foundation.Canvas(
+                Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                        alpha = lowerGlassAlpha
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        // 平滑三次曲线遮罩消除线性折点细线。
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                glassStart to Color.Transparent,
+                                (glassStart + span * 0.22f) to Color.Black.copy(alpha = 0.14f),
+                                (glassStart + span * 0.48f) to Color.Black.copy(alpha = 0.46f),
+                                (glassStart + span * 0.74f) to Color.Black.copy(alpha = 0.82f),
+                                1.00f to Color.Black,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+            ) {
+                revision
+                frames.useFrame { image ->
+                    val scale = maxOf(size.width / image.width, size.height / image.height)
+                    val width = image.width * scale
+                    val height = image.height * scale
+                    drawIntoCanvas { canvas ->
+                        val native = canvas.nativeCanvas
+                        val glassSigma = 12f * maxOf(size.width, size.height) / 480f
+                        // 裁剪上沿向上外扩 4 倍模糊半径，确保裁剪边界完全落在上方全透明遮罩区内，绝不产生 1px 细线。
+                        val safeClipTop = (size.height * glassStart - glassSigma * 4f).coerceAtLeast(0f)
+                        val filter = org.jetbrains.skia.ImageFilter.makeBlur(glassSigma, glassSigma, org.jetbrains.skia.FilterTileMode.CLAMP)
+                        val paint = org.jetbrains.skia.Paint()
+                        native.save()
+                        try {
+                            native.clipRect(org.jetbrains.skia.Rect.makeLTRB(0f, safeClipTop, size.width, size.height))
+                            paint.imageFilter = filter
+                            native.drawImageRect(
+                                image,
+                                org.jetbrains.skia.Rect.makeWH(image.width.toFloat(), image.height.toFloat()),
+                                org.jetbrains.skia.Rect.makeLTRB((size.width - width) / 2, 0f, (size.width + width) / 2, height),
+                                org.jetbrains.skia.SamplingMode.LINEAR, paint, true,
+                            )
+                        } finally {
+                            native.restore()
+                            paint.close()
+                            filter.close()
+                        }
+                    }
+                }
             }
         }
     }

@@ -48,17 +48,43 @@ internal class ArtistDirectoryThemeBridge {
         return runCatching { Color((tint.invoke(null, composer) as Long).toULong()) }.getOrNull()
     }
 
-    private val windowStyle by lazy {
+    private data class AppConfigAccess(
+        val instance: Any,
+        val windowStyle: Method,
+        val windowTransparent: Method?,
+        val wallpaperPath: Method?,
+    )
+
+    private val appConfig by lazy {
         runCatching {
             val type = Class.forName("com.xuncorp.voxzen.util.AppConfig")
-            type.getField("INSTANCE").get(null) to type.getMethod("getSpwWindowStyle")
+            AppConfigAccess(
+                instance = type.getField("INSTANCE").get(null),
+                windowStyle = type.getMethod("getSpwWindowStyle"),
+                windowTransparent = runCatching {
+                    type.getMethod("getSpwWindowStyleTransparent").takeIf { it.returnType == Boolean::class.javaPrimitiveType }
+                }.getOrNull(),
+                wallpaperPath = runCatching {
+                    type.getMethod("getWallpaperFilePath").takeIf { it.returnType == String::class.java }
+                }.getOrNull(),
+            )
         }.getOrNull()
     }
 
     fun windowStyle(): DirectoryStyle? = runCatching {
-        val (config, getter) = windowStyle ?: return null
-        directoryHostStyle((getter.invoke(config) as Enum<*>).name)
+        val access = appConfig ?: return null
+        directoryHostStyle((access.windowStyle.invoke(access.instance) as Enum<*>).name)
     }.getOrNull()
+
+    fun windowStyleTransparent(): Boolean = runCatching {
+        val access = appConfig ?: return false
+        access.windowTransparent?.invoke(access.instance) as? Boolean ?: false
+    }.getOrDefault(false)
+
+    fun wallpaperFilePath(): String = runCatching {
+        val access = appConfig ?: return ""
+        (access.wallpaperPath?.invoke(access.instance) as? String).orEmpty()
+    }.getOrDefault("")
 
     val configLocal: ProvidableCompositionLocal<Any> get() = theme.configs
     val colorsLocal: ProvidableCompositionLocal<Any> get() = theme.colors

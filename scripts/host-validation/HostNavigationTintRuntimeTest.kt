@@ -28,6 +28,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -87,20 +88,27 @@ class HostNavigationTintRuntimeTest {
         val local = theme.configLocal
         for ((dark, expected) in listOf(false to Color(0x64FFFFFF), true to Color(0x1E3A3A3A))) for (preserve in listOf(false, true)) for (style in DirectoryStyle.entries) {
             val config = config(dark)
+            val useBackdrop = directoryUsesHostBackdrop(DirectoryBackgroundMode.SYSTEM, style)
             val scene = ImageComposeScene(120, 100) {
                 CompositionLocalProvider(local provides config) {
-                    val tint = theme.navigationTint(directoryTargets)
+                    val tint = theme.navigationTint(directoryTargets) ?: Color.Transparent
+                    val hostSurface = theme.background(theme.colorsLocal.current, dark)
                     val base = if (style == DirectoryStyle.CLASSIC) {
-                        if (dark) Color(0xFF202020) else Color(0xFFF3F3F3)
+                        if (hostSurface.alpha >= 0.99f) hostSurface else if (dark) Color(0xFF202020) else Color(0xFFF3F3F3)
                     } else Color(0xFF8FB1DA)
+                    val classicSurface = tint.compositeOver(base)
+                    // Classic mode in SPW 1.21.0 draws directly on VoxzenWindow's root canvas without an Offscreen layer.
                     Box(Modifier.fillMaxSize().background(base)) {
-                        Box(Modifier.fillMaxSize().graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) {
+                        val container = if (useBackdrop) {
+                            Modifier.fillMaxSize().graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                        } else Modifier.fillMaxSize()
+                        Box(container) {
                             if (preserve) hostNavigationBackground()
                             else Box(Modifier.fillMaxSize().background(expected))
                             Box(Modifier.fillMaxSize().padding(top = 40.dp)) {
                                 Box(Modifier.fillMaxSize().background(Color.Red))
                                 Box(Modifier.fillMaxSize().directoryBackdrop(
-                                    directoryUsesHostBackdrop(DirectoryBackgroundMode.SYSTEM, style), Color.Black, tint ?: Color.Transparent))
+                                    useBackdrop, classicSurface, if (useBackdrop) tint else Color.Transparent))
                             }
                         }
                     }

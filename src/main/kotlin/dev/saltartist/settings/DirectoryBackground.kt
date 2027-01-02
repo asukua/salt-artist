@@ -8,8 +8,15 @@ enum class DirectoryBackgroundMode(val label: String) {
 
 enum class DirectoryStyle { CLASSIC, ACRYLIC, MICA, MICA_ALT }
 
-internal fun directoryUsesHostBackdrop(mode: DirectoryBackgroundMode, style: DirectoryStyle?): Boolean =
-    mode == DirectoryBackgroundMode.SYSTEM && style != null
+internal fun directoryUsesHostBackdrop(
+    mode: DirectoryBackgroundMode,
+    style: DirectoryStyle?,
+    windowTransparent: Boolean = false,
+    hostWallpaper: Boolean = false,
+): Boolean = mode == DirectoryBackgroundMode.SYSTEM &&
+    !hostWallpaper &&
+    style != null &&
+    (style != DirectoryStyle.CLASSIC || windowTransparent)
 
 internal fun parseBackgroundColor(value: String): Color? = value.trim().removePrefix("#")
     .takeIf { it.matches(Regex("[0-9a-fA-F]{6}")) }?.toLongOrNull(16)?.let { Color(0xFF000000L or it) }

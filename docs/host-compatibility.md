@@ -119,14 +119,18 @@ Salt Artist 0.3.7 按 Windows Steam 公开分支 build `27144218` 适配。`app/
 - 宿主字体桥在独立 JVM 中返回了 1.19.3 实际 LocalTextStyle；Workshop API dev22 的 37 个 class 的公开成员均存在。169 项自动测试及构建通过。上述结果不能替代安装后在宿主界面验证列表、播放、动态视频和字体。
 - 未来版本只在整个归档字节一致时自动复用：旧混淆类残留、局部签名相同都不足以证明调用职责未变，整包变动时保留原生页并仅写日志。
 
+## 0.4.7 液态玻璃验证
+
+已在 Windows Steam 版 SPW 1.21.0 的隔离渲染场景中核对控件折射、头图下缘对比度、播放键点击与纯色模式切换。旧版不打包 SaltUI，也不预加载宿主转换目标。1.20.0 的玻璃效果尚未单独实测，按实际可用接口启用。绘制和回退逻辑见[艺人页设计](artist-design.md#047-艺人页液态玻璃)。
+
 ## 复核命令
 
-设置 `JAVA_HOME` 为 JDK 25，按实际宿主修改路径和版本。第一条命令用 `javap` 核对归档，第二条在独立 JVM 中复现主题和导航测试。
+设置 `JAVA_HOME` 为 JDK 25，按实际宿主修改路径和版本。第一条命令用 `javap` 核对归档，第二条在独立 JVM 中复现主题、导航和液态玻璃测试。
 
 ```powershell
 $env:SPW_JAR = "C:\path\to\Salt Player for Windows\app\ffmpeg-x64.dll"
 python scripts/verify-host.py --jar $env:SPW_JAR --java-home $env:JAVA_HOME --output build/reports/host-compatibility/1.21.0
-.\gradlew.bat -I scripts/verify-host-tint.init.gradle "-PhostArchive=$env:SPW_JAR" "-PhostVersion=1.21.0" verifyHostNavigationTint
+.\gradlew.bat -I scripts/verify-host-tint.init.gradle -I scripts/verify-host-glass.init.gradle "-PhostArchive=$env:SPW_JAR" "-PhostVersion=1.21.0" verifyHostNavigationTint verifyHostLiquidGlass
 ```
 
 输出包含 `evidence.json`、提取的 class 与反汇编；契约不满足时返回非零。新增版本仍需人工对照 `HookTargets` 并做宿主运行检查。提取的宿主 class 不随插件分发。

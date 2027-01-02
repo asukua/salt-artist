@@ -26,11 +26,18 @@
           "default_value": "#243448"
         },
         {
-          "key": "directory_background_image",
-          "type": "edittext",
-          "title": "自定义背景图片路径",
-          "summary": "选中「自定义」时使用本地图片。填写图片的完整路径，留空则使用纯色",
-          "default_value": ""
+          "type": "button",
+          "title": "选择自定义背景图片",
+          "summary": "选中图片后自动切换为自定义背景，留空则使用上方纯色",
+          "arrow_type": "none",
+          "on_click": "dev.saltartist.SaltArtistPlugin.pickDirectoryBackgroundImage"
+        },
+        {
+          "type": "button",
+          "title": "清除自定义背景图片",
+          "summary": "清除已选背景图片，恢复使用自定义纯色背景",
+          "arrow_type": "none",
+          "on_click": "dev.saltartist.SaltArtistPlugin.clearDirectoryBackgroundImage"
         },
         {
           "key": "favorite_artists_first",
@@ -175,8 +182,15 @@
     },
     {
       "title": "下载与缓存",
-      "config": "apple-music.json",
+      "config": "artist-page.json",
       "preferences": [
+        {
+          "key": "auto_clear_cache_30d",
+          "type": "switch",
+          "title": "30 天后自动清理缓存",
+          "summary": "开启后，自动清理超过 30 天未使用的艺人图片、动态视频、歌曲封面缩略图与元数据，不影响自定义写真与编辑资料",
+          "default_value": false
+        },
         {
           "type": "button",
           "title": "一键下载全部艺人资料",

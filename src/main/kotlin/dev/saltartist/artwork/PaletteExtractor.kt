@@ -1,21 +1,23 @@
 package dev.saltartist.artwork
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import java.awt.image.BufferedImage
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 从封面图提取的配色。艺人页的整块背景、渐隐遮罩、玻璃按钮着色都由它驱动，
- * 保证「换艺人即换氛围」，而不是固定一套商品化的深色皮肤。
+ * 从封面图提取的配色。艺人页的整块背景、渐隐遮罩、动态按钮着色都由它驱动，
+ * 保证「换艺人即换氛围」，贴近 Apple Music 的艺人页色彩语言。
  */
 data class ArtworkPalette(
     /** 页面背景基色，取头图可见下缘并轻度去饱和，用来承接全幅写真。 */
     val backdrop: Color,
     /** 背景纵向渐变的落点，比 [backdrop] 更暗。 */
     val backdropDeep: Color,
-    /** 强调色：播放按钮、进度条、当前曲目高亮。 */
+    /** 强调色：主播放按钮、侧按钮图标、当前曲目高亮。 */
     val accent: Color,
     /** 标题文字色，保证与 backdrop 对比度足够。 */
     val onBackdrop: Color,
@@ -27,33 +29,62 @@ data class ArtworkPalette(
 ) {
     companion object {
         val Fallback = ArtworkPalette(
-            backdrop = Color(0xFF29292E),
-            backdropDeep = Color(0xFF19191E),
-            accent = Color(0xFFFA5C6B),
+            backdrop = Color(0xFF1F1F24),
+            backdropDeep = Color(0xFF121216),
+            accent = Color(0xFFD6E6FA),
             onBackdrop = Color(0xFFF7F7FA),
             heroLight = false,
         )
     }
 }
 
+/** High-contrast icon color placed inside the dynamic-colored primary hero play button. */
+internal fun heroPrimaryContentColor(accent: Color): Color {
+    val dark = Color(0xFF18181B)
+    val light = Color(0xFFFDFDFF)
+    return if (contrastRatio(dark, accent) >= contrastRatio(light, accent)) dark else light
+}
+
+/** Luminous accent for icons inside smoky dark glass hero buttons (`i`, `☆`). */
+internal fun heroGlassIconColor(accent: Color): Color {
+    val glassBackdrop = Color(0xFF1E1E22)
+    if (contrastRatio(accent, glassBackdrop) >= 4.6f) return accent
+    var candidate = accent
+    repeat(6) {
+        candidate = lerp(candidate, Color.White, 0.22f)
+        if (contrastRatio(candidate, glassBackdrop) >= 4.6f) return candidate
+    }
+    return candidate
+}
+
+private fun contrastRatio(first: Color, second: Color): Float {
+    val a = first.luminance()
+    val b = second.luminance()
+    return (max(a, b) + 0.05f) / (min(a, b) + 0.05f)
+}
+
 internal object PaletteExtractor {
     fun extract(image: BufferedImage): ArtworkPalette {
         val small = downscale(image, 96)
         val buckets = HashMap<Int, Bucket>()
+        var opaqueCount = 0
+        var chromaticCount = 0
 
         for (y in 0 until small.height) {
             for (x in 0 until small.width) {
                 val rgb = small.getRGB(x, y)
                 val a = (rgb ushr 24) and 0xFF
                 if (a < 32) continue
+                opaqueCount++
                 val r = (rgb shr 16) and 0xFF
                 val g = (rgb shr 8) and 0xFF
                 val b = rgb and 0xFF
                 val hsv = rgbToHsv(r, g, b)
                 // 纯白、纯黑、灰阶对氛围没有贡献，直接跳过。
-                if (hsv.s < 0.14f || hsv.v < 0.10f || hsv.v > 0.98f) continue
+                if (hsv.s < 0.16f || hsv.v < 0.12f || hsv.v > 0.98f) continue
+                chromaticCount++
                 val key = (r / 24 shl 16) or (g / 24 shl 8) or (b / 24)
-                val weight = hsv.s * hsv.s * 1.8f + 0.04f
+                val weight = hsv.s * hsv.s * (0.4f + 0.6f * hsv.v) * 1.8f + 0.04f
                 val bucket = buckets.getOrPut(key) { Bucket() }
                 bucket.r += r * weight
                 bucket.g += g * weight
@@ -71,19 +102,81 @@ internal object PaletteExtractor {
             )
         }
 
-        // 页面底色从头图下缘取样，避免整张照片中面积很小的高饱和颜色
-        // 被扩展成满屏蓝/青底。适度去饱和后统一缩放亮度，保留下缘的色相。
+        // 页面底色从头图下缘取样，保持深邃通透的影院暗调，避免在暗图上产生发白发灰的雾感。
         val lowerTone = lowerBandTone(small) ?: return ArtworkPalette.Fallback
-        val backdrop = shade(lowerTone, saturation = 0.64f, brightness = 0.68f, maxChannel = 0x58)
-        val backdropDeep = shade(lowerTone, saturation = 0.66f, brightness = 0.50f, maxChannel = 0x3C)
-        val accent = dominant?.let {
-            hsvToColor(it.h, min(1f, max(0.55f, it.s * 1.05f)), 0.96f)
-        } ?: ArtworkPalette.Fallback.accent
+        val backdrop = shade(lowerTone, saturation = 0.78f, brightness = 0.42f, maxChannel = 0x34)
+        val backdropDeep = shade(lowerTone, saturation = 0.82f, brightness = 0.28f, maxChannel = 0x22)
+        val chromaticRatio = if (opaqueCount > 0) chromaticCount.toFloat() / opaqueCount else 0f
+        val accent = refineHeroAccent(dominant, chromaticRatio, lowerTone)
         val light = bandIsLight(small)
         // 页面背景保持深色，标题使用浅色；亮图的标题区域由单独的底部渐变保证对比度。
         val onBackdrop = Color(0xFFF7F7FA)
 
         return ArtworkPalette(backdrop, backdropDeep, accent, onBackdrop, heroLight = light)
+    }
+
+    /**
+     * 从艺人艺术字 Logo 提取高识别度的动态强调色（如 AC/DC 的橙色、Nirvana 的明黄）。
+     * 纯白、纯黑或低饱和灰阶 Logo 返回 null，回退到头图提取的氛围强调色。
+     */
+    fun extractLogoAccent(image: BufferedImage): Color? {
+        val small = downscale(image, 96)
+        val buckets = HashMap<Int, Bucket>()
+        var opaque = 0
+        var chromatic = 0
+
+        for (y in 0 until small.height) {
+            for (x in 0 until small.width) {
+                val rgb = small.getRGB(x, y)
+                val a = (rgb ushr 24) and 0xFF
+                if (a < 128) continue
+                opaque++
+                val r = (rgb shr 16) and 0xFF
+                val g = (rgb shr 8) and 0xFF
+                val b = rgb and 0xFF
+                val hsv = rgbToHsv(r, g, b)
+                if (hsv.s < 0.28f || hsv.v < 0.24f) continue
+                chromatic++
+                val key = (r / 20 shl 16) or (g / 20 shl 8) or (b / 20)
+                val weight = hsv.s * hsv.s * (0.35f + 0.65f * hsv.v)
+                val bucket = buckets.getOrPut(key) { Bucket() }
+                bucket.r += r * weight
+                bucket.g += g * weight
+                bucket.b += b * weight
+                bucket.weight += weight
+            }
+        }
+        if (opaque < 16 || chromatic.toFloat() / opaque < 0.12f) return null
+        val best = buckets.values.maxByOrNull { it.weight } ?: return null
+        val hsv = rgbToHsv(
+            (best.r / best.weight).toInt().coerceIn(0, 255),
+            (best.g / best.weight).toInt().coerceIn(0, 255),
+            (best.b / best.weight).toInt().coerceIn(0, 255),
+        )
+        return normalizeButtonAccent(hsv, vivid = true)
+    }
+
+    private fun refineHeroAccent(dominant: Hsv?, chromaticRatio: Float, lowerTone: IntArray): Color {
+        if (dominant != null && chromaticRatio >= 0.06f && dominant.s >= 0.22f) {
+            // 真实 Apple Music 在低饱和/肤色/暖米色照片下倾向柔和明亮的淡彩，在鲜艳照片下保留鲜活主题色。
+            val vivid = dominant.s >= 0.42f && chromaticRatio >= 0.14f
+            return normalizeButtonAccent(dominant, vivid = vivid)
+        }
+        // 黑白/灰调/纯白影棚图：根据画面冷暖微调一个高级的浅雾色，避免千篇一律的纯白或突兀亮粉。
+        val lowerHsv = rgbToHsv(lowerTone[0], lowerTone[1], lowerTone[2])
+        return if (lowerHsv.s >= 0.06f) {
+            hsvToColor(lowerHsv.h, min(0.28f, max(0.16f, lowerHsv.s * 1.4f)), 0.94f)
+        } else {
+            Color(0xFFD4E6FA)
+        }
+    }
+
+    private fun normalizeButtonAccent(hsv: Hsv, vivid: Boolean): Color {
+        val targetSat = if (vivid) hsv.s.coerceIn(0.56f, 0.90f) else hsv.s.coerceIn(0.26f, 0.56f)
+        val targetVal = if (vivid) hsv.v.coerceIn(0.86f, 0.98f) else 0.95f
+        val base = hsvToColor(hsv.h, targetSat, targetVal)
+        // 深蓝/深紫在同等 V 值下感知亮度偏低，略微提亮以保证在暗色玻璃按钮内清晰通透。
+        return if (base.luminance() < 0.20f) lerp(base, Color.White, 0.24f) else base
     }
 
     /**

@@ -41,7 +41,32 @@ class ArtistScreenDeps(
     internal val directoryBrowsing = ArtistDirectoryBrowsing()
     private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var downloadPreparation: Job? = null
+    private var cacheMaintenance: Job? = null
     val preparingDownloads = mutableStateOf(false)
+
+    /**
+     * When the optional 30-day auto-clear switch is enabled, prune expired caches in the background
+     * after startup and periodically (every 24h), or immediately when the user turns the switch on.
+     * When disabled (default), caches are kept indefinitely until manually cleared.
+     */
+    @Synchronized
+    fun startCacheMaintenance() {
+        settings.observeAutoClearEnabled {
+            if (settings.read().autoClearCacheAfter30Days) {
+                artwork.pruneExpiredCache()
+            }
+        }
+        if (cacheMaintenance?.isActive == true) return
+        cacheMaintenance = backgroundScope.launch {
+            kotlinx.coroutines.delay(5_000L)
+            while (true) {
+                if (settings.read().autoClearCacheAfter30Days) {
+                    artwork.pruneExpiredCache()
+                }
+                kotlinx.coroutines.delay(24L * 60 * 60 * 1000L)
+            }
+        }
+    }
 
     @Synchronized
     fun downloadAllArtists() {

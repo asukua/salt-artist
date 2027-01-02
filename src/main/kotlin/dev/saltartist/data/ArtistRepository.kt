@@ -28,6 +28,8 @@ class ArtistRepository(private val log: PluginLog) {
     private val loading = AtomicBoolean(false)
     private val loadGeneration = AtomicInteger()
     private data class CachedModel(val source: List<ArtistTrack>, val model: ArtistPageModel)
+    private data class ArtistIndex(val source: List<ArtistTrack>, val byArtist: Map<String, List<ArtistTrack>>)
+    @Volatile private var artistIndex: ArtistIndex? = null
     private val modelCache = ConcurrentHashMap<String, CachedModel>()
 
     val tracks: List<ArtistTrack>? get() = tracksState.value
@@ -51,6 +53,7 @@ class ArtistRepository(private val log: PluginLog) {
                     return@whenComplete
                 }
                 val mapped = (items ?: emptyList()).map { toTrack(it, 0L) }
+                artistIndex = ArtistIndex(mapped, buildArtistIndex(mapped))
                 log.log("library loaded tracks=${mapped.size} added-time metadata pending")
                 tracksState.value = mapped
                 // MediaItem drops addedTime. Read the same API implementation's raw
@@ -72,6 +75,7 @@ class ArtistRepository(private val log: PluginLog) {
                         val known = enriched.count { it.libraryAddedTime > 0L }
                         log.log("library raw added-time tracks=${mapped.size} added-time-known=$known")
                         if (known > 0) {
+                            artistIndex = ArtistIndex(enriched, buildArtistIndex(enriched))
                             modelCache.clear()
                             tracksState.value = enriched
                         }
@@ -86,6 +90,7 @@ class ArtistRepository(private val log: PluginLog) {
 
     fun invalidate() {
         loadGeneration.incrementAndGet()
+        artistIndex = null
         modelCache.clear()
         nativeTracksState.value = emptyMap()
         tracksState.value = null
@@ -106,7 +111,9 @@ class ArtistRepository(private val log: PluginLog) {
         val key = normalizeArtistKey(artistName)
         modelCache[key]?.takeIf { it.source === all }?.let { return it.model }
 
-        val matched = all.filter { track -> matchKeys(track).contains(key) }
+        val index = artistIndex?.takeIf { it.source === all }
+            ?: ArtistIndex(all, buildArtistIndex(all)).also { artistIndex = it }
+        val matched = index.byArtist[key].orEmpty()
         val sorted = matched.sortedWith(
             compareByDescending<ArtistTrack> { it.year }
                 .thenBy { it.number }
@@ -150,13 +157,20 @@ class ArtistRepository(private val log: PluginLog) {
     private fun trainArtist(value: String): String =
         if (value.isBlank()) "" else (splitArtistNames(value).firstOrNull() ?: value.trim())
 
-    private fun matchKeys(track: ArtistTrack): Set<String> {
+    private fun buildArtistIndex(tracks: List<ArtistTrack>): Map<String, List<ArtistTrack>> {
+        val index = HashMap<String, MutableList<ArtistTrack>>()
         val keys = HashSet<String>(4)
-        splitArtistNames(track.artist).forEach { keys.add(normalizeArtistKey(it)) }
-        if (track.albumArtist.isNotBlank()) {
-            splitArtistNames(track.albumArtist).forEach { keys.add(normalizeArtistKey(it)) }
+        for (track in tracks) {
+            keys.clear()
+            for (part in splitArtistNames(track.artist)) keys.add(normalizeArtistKey(part))
+            if (track.albumArtist.isNotBlank()) {
+                for (part in splitArtistNames(track.albumArtist)) keys.add(normalizeArtistKey(part))
+            }
+            for (artistKey in keys) {
+                index.getOrPut(artistKey) { ArrayList() }.add(track)
+            }
         }
-        return keys
+        return index
     }
 
     private fun toTrack(item: MediaItem, libraryAddedTime: Long): ArtistTrack = ArtistTrack(

@@ -26,6 +26,7 @@ data class ArtistSettingsData(
     val scrollHeroBlur: Boolean = true,
     val motionFrameRate: Int = 30,
     val motionResolution: MotionResolution = MotionResolution.FULL_HD,
+    val autoClearCacheAfter30Days: Boolean = false,
     val directory: ArtistDirectoryPreferences = ArtistDirectoryPreferences(),
     val directoryBackground: DirectoryBackground = DirectoryBackground(),
 ) {
@@ -67,6 +68,7 @@ internal fun artistSettingsFromValues(values: Map<String, Any?>): ArtistSettings
     scrollHeroBlur = values[ArtistSettings.KEY_SCROLL_BLUR] as? Boolean ?: true,
     motionFrameRate = motionFrameRate(values[ArtistSettings.KEY_MOTION_FPS]),
     motionResolution = motionResolution(values[ArtistSettings.KEY_MOTION_RESOLUTION]),
+    autoClearCacheAfter30Days = values[ArtistSettings.KEY_AUTO_CLEAR_CACHE_30D] as? Boolean ?: false,
     directoryBackground = DirectoryBackground(
         mode = DirectoryBackgroundMode.entries.firstOrNull { it.name == values[ArtistSettings.KEY_DIRECTORY_BACKGROUND] } ?: DirectoryBackgroundMode.SYSTEM,
         color = (values[ArtistSettings.KEY_DIRECTORY_COLOR] as? String)?.takeIf { parseBackgroundColor(it) != null } ?: "#243448",
@@ -97,10 +99,19 @@ internal fun withArtistBinding(overrides: String, artistName: String, artistId: 
  */
 @OptIn(UnstableSpwWorkshopApi::class)
 class ArtistSettings(private val config: ConfigHelper?) : AutoCloseable {
-    private data class Snapshot(val options: ArtistSettingsData, val favorites: Set<String>)
+    private data class Snapshot(
+        val options: ArtistSettingsData,
+        val favorites: Set<String>,
+        val normalizedFavorites: Set<String> = favorites.mapTo(hashSetOf(), ::normalizeArtistKey),
+    )
     private val lock = Any()
     private val state = mutableStateOf(load())
     private var stamp = fileStamp()
+    @Volatile private var onAutoClearEnabled: (() -> Unit)? = null
+
+    internal fun observeAutoClearEnabled(listener: () -> Unit) {
+        onAutoClearEnabled = listener
+    }
     init {
         // Persist the derived values once so the host controls display the same
         // migrated choices as the plugin. Legacy keys remain available for rollback.
@@ -139,9 +150,14 @@ class ArtistSettings(private val config: ConfigHelper?) : AutoCloseable {
                 synchronized(lock) {
                     val current = fileStamp()
                     if (current != stamp) {
+                        val wasAutoClear = state.value.options.autoClearCacheAfter30Days
                         config?.reload()
-                        state.value = load()
+                        val reloaded = load()
+                        state.value = reloaded
                         stamp = current
+                        if (!wasAutoClear && reloaded.options.autoClearCacheAfter30Days) {
+                            onAutoClearEnabled?.invoke()
+                        }
                     }
                 }
             }
@@ -171,6 +187,7 @@ class ArtistSettings(private val config: ConfigHelper?) : AutoCloseable {
             KEY_VISUAL_STOREFRONT to get(KEY_VISUAL_STOREFRONT, ArtistVisualPolicy.DEFAULT_STOREFRONTS),
             KEY_SCROLL_BLUR to get(KEY_SCROLL_BLUR, true), KEY_MOTION_FPS to storedFps,
             KEY_MOTION_RESOLUTION to get(KEY_MOTION_RESOLUTION, "FULL_HD"),
+            KEY_AUTO_CLEAR_CACHE_30D to get(KEY_AUTO_CLEAR_CACHE_30D, false),
             KEY_DIRECTORY_BACKGROUND to get(KEY_DIRECTORY_BACKGROUND, "SYSTEM"),
             KEY_DIRECTORY_COLOR to get(KEY_DIRECTORY_COLOR, "#243448"), KEY_DIRECTORY_IMAGE to get(KEY_DIRECTORY_IMAGE, ""),
             KEY_DIRECTORY_VIEW to get(KEY_DIRECTORY_VIEW, "GRID"), KEY_DIRECTORY_SIZE to get(KEY_DIRECTORY_SIZE, "MEDIUM"),
@@ -184,7 +201,7 @@ class ArtistSettings(private val config: ConfigHelper?) : AutoCloseable {
     /** 本地收藏保留原始名字，匹配时规范化；不修改宿主曲库。 */
     fun favorites(): Set<String> = state.value.favorites
 
-    fun isFavorite(artistKey: String): Boolean = favorites().any { normalizeArtistKey(it) == normalizeArtistKey(artistKey) }
+    fun isFavorite(artistKey: String): Boolean = normalizeArtistKey(artistKey) in state.value.normalizedFavorites
 
     fun toggleFavorite(artistKey: String): Boolean = synchronized(lock) {
         val current = favorites().toMutableSet()
@@ -194,7 +211,11 @@ class ArtistSettings(private val config: ConfigHelper?) : AutoCloseable {
             config?.set(KEY_FAVORITES, current.joinToString("\n"))
             config?.save()
         }
-        state.value = state.value.copy(favorites = current.toSet())
+        val updated = current.toSet()
+        state.value = state.value.copy(
+            favorites = updated,
+            normalizedFavorites = updated.mapTo(hashSetOf(), ::normalizeArtistKey),
+        )
         stamp = fileStamp()
         nowFavorite
     }
@@ -284,6 +305,7 @@ class ArtistSettings(private val config: ConfigHelper?) : AutoCloseable {
         const val KEY_SCROLL_BLUR = "scroll_artist_hero_blur"
         const val KEY_MOTION_FPS = "artist_motion_fps"
         const val KEY_MOTION_RESOLUTION = "artist_motion_resolution"
+        const val KEY_AUTO_CLEAR_CACHE_30D = "auto_clear_cache_30d"
         const val KEY_DIRECTORY_BACKGROUND = "directory_background"
         const val KEY_DIRECTORY_COLOR = "directory_background_color"
         const val KEY_DIRECTORY_IMAGE = "directory_background_image"

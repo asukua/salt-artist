@@ -40,7 +40,8 @@ internal class MotionVideoCache(
         val key = key(url, quality)
         synchronized(lock) {
             file(key, ".mp4")?.takeIf { current(expected) && validMovie(it) }?.let {
-                it.setLastModified(System.currentTimeMillis())
+                val now = System.currentTimeMillis()
+                if (now - it.lastModified() >= TOUCH_INTERVAL_MS) it.setLastModified(now)
                 // libmpv on Windows expects a filesystem path; java.io.File's
                 // single-slash file:/C:/ URI is not a playable local URL here.
                 return PreparedMotion(url, quality, it.absolutePath, streams[key] ?: readStream(key) ?: url, true, expected)
@@ -152,8 +153,29 @@ internal class MotionVideoCache(
         cancelled.forEach { it.complete(null) }
     }
 
+    /** Delete cached motion videos and stream hints older than [maxAgeMs], skipping active `.part` files. */
+    fun pruneExpired(maxAgeMs: Long, now: Long = System.currentTimeMillis()): Int {
+        require(maxAgeMs > 0L)
+        val cutoff = now - maxAgeMs
+        var deleted = 0
+        synchronized(lock) {
+            directory?.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.startsWith("motion-") && !file.name.endsWith(".part") &&
+                    file.lastModified() in 1L..cutoff && file.delete()
+                ) {
+                    if (file.name.endsWith(".stream")) {
+                        val key = file.name.removePrefix("motion-").removeSuffix(".stream")
+                        streams.remove(key)
+                    }
+                    deleted++
+                }
+            }
+        }
+        return deleted
+    }
+
     private fun readStream(key: String): String? = file(key, ".stream")?.takeIf {
-        it.isFile && it.length() <= 8192 && System.currentTimeMillis() - it.lastModified() < 30L * 86400000
+        it.isFile && it.length() <= 8192
     }?.let { runCatching { it.readText().takeIf(::isAppleMotionUrl) }.getOrNull() }
 
     private fun file(key: String, suffix: String) = directory?.resolve("motion-$key$suffix")
@@ -172,6 +194,7 @@ internal class MotionVideoCache(
 }
 
 private const val MAX_MOVIE_BYTES = 128L * 1024 * 1024
+private const val TOUCH_INTERVAL_MS = 24L * 60 * 60 * 1000
 private fun validMovie(file: File): Boolean = runCatching {
     if (!file.isFile || file.length() !in 32..MAX_MOVIE_BYTES) return false
     val header = file.inputStream().use { it.readNBytes(8) }

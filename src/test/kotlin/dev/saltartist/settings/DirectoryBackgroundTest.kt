@@ -8,10 +8,16 @@ import kotlin.test.*
 @OptIn(UnstableSpwWorkshopApi::class)
 class DirectoryBackgroundTest {
     @Test
-    fun hostMaterialFollowsRecognizedWindowStylesOnly() {
-        for (style in DirectoryStyle.entries) {
+    fun hostMaterialFollowsTranslucentWindowStylesOnly() {
+        assertFalse(directoryUsesHostBackdrop(DirectoryBackgroundMode.SYSTEM, DirectoryStyle.CLASSIC))
+        assertTrue(directoryUsesHostBackdrop(DirectoryBackgroundMode.SYSTEM, DirectoryStyle.CLASSIC, windowTransparent = true))
+        for (style in listOf(DirectoryStyle.ACRYLIC, DirectoryStyle.MICA, DirectoryStyle.MICA_ALT)) {
             assertTrue(directoryUsesHostBackdrop(DirectoryBackgroundMode.SYSTEM, style))
+            assertFalse(directoryUsesHostBackdrop(DirectoryBackgroundMode.SYSTEM, style, hostWallpaper = true))
+        }
+        for (style in DirectoryStyle.entries) {
             assertFalse(directoryUsesHostBackdrop(DirectoryBackgroundMode.CUSTOM, style))
+            assertFalse(directoryUsesHostBackdrop(DirectoryBackgroundMode.CUSTOM, style, windowTransparent = true))
         }
         assertFalse(directoryUsesHostBackdrop(DirectoryBackgroundMode.SYSTEM, null))
     }

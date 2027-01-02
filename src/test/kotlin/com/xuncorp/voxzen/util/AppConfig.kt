@@ -8,4 +8,6 @@ enum class TestWindowStyle { None, WindowsAcrylic, WindowsMica, WindowsMicaAlt }
 
 object AppConfig {
     var spwWindowStyle by mutableStateOf(TestWindowStyle.None)
+    var spwWindowStyleTransparent by mutableStateOf(false)
+    var wallpaperFilePath by mutableStateOf("")
 }

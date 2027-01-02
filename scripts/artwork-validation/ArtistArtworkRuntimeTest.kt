@@ -140,11 +140,16 @@ class ArtistArtworkRuntimeTest {
 
     @Test fun directoryBackgroundReactsToHostStyleChanges() {
         AppConfig.spwWindowStyle = TestWindowStyle.None
+        AppConfig.spwWindowStyleTransparent = false
         val scene = ImageComposeScene(120, 100) {
             val bridge = remember { ArtistDirectoryThemeBridge() }
-            val material = directoryUsesHostBackdrop(DirectoryBackgroundMode.SYSTEM, bridge.windowStyle())
+            val material = directoryUsesHostBackdrop(
+                DirectoryBackgroundMode.SYSTEM,
+                bridge.windowStyle(),
+                bridge.windowStyleTransparent(),
+            )
             Box(Modifier.fillMaxSize().background(Color.Red)) {
-                Box(Modifier.fillMaxSize().directoryBackdrop(material, Color.Black))
+                Box(Modifier.fillMaxSize().directoryBackdrop(material, Color(0xFF232323)))
             }
         }
         fun pixel(): Int {
@@ -154,16 +159,20 @@ class ArtistArtworkRuntimeTest {
             }
         }
         try {
-            assertEquals(0, pixel() ushr 24)
+            assertEquals(0xFF232323.toInt(), pixel(), "Classic opaque window style must preserve opaque host surface")
+            AppConfig.spwWindowStyleTransparent = true
+            assertEquals(0, pixel() ushr 24, "Transparent window override must clear to host window backdrop")
+            AppConfig.spwWindowStyleTransparent = false
             for (style in listOf(TestWindowStyle.WindowsAcrylic, TestWindowStyle.WindowsMica, TestWindowStyle.WindowsMicaAlt)) {
                 AppConfig.spwWindowStyle = style
                 assertEquals(0, pixel() ushr 24, "Expected transparent window material for $style")
             }
             AppConfig.spwWindowStyle = TestWindowStyle.None
-            assertEquals(0, pixel() ushr 24)
+            assertEquals(0xFF232323.toInt(), pixel())
         } finally {
             scene.close()
             AppConfig.spwWindowStyle = TestWindowStyle.None
+            AppConfig.spwWindowStyleTransparent = false
         }
     }
 
@@ -304,17 +313,37 @@ class ArtistArtworkRuntimeTest {
         }
     }
 
-    @Test fun previewKeepsOriginalSongAndAlbumCoordinatesAcrossWidths() {
+    @Test fun glassControlsKeepThe046SongAndAlbumSlots() {
         val model = model(36, blankIds = true)
         val deps = deps(ArtworkStore(null, log))
-        try {
-            for (width in listOf(500, 1000, 1400)) {
-                val legacy = renderPreview(model, deps, width, legacy = true)
-                val current = renderPreview(model, deps, width, legacy = false)
-                assertEquals(legacy, current, "Song and album positions changed at width=$width")
+        // Measured from the 0.4.6 plugin at density 1. The previous 0.3.1 layout predates the
+        // larger latest-album card, 54 dp song rows and fixed column slots.
+        fun checkSlots(width: Int, latest: Rect, columns: List<IntRange>, albums: List<Rect>) {
+            val top = if (width == 500) 294 else 88
+            val songs = columns.flatMap { column ->
+                List(3) { row ->
+                    val y = (top + row * 55).toFloat()
+                    Rect(column.first.toFloat(), y, column.last.toFloat(), y + 54f)
+                }
             }
-            File(output, "song-pages-layout.txt").writeText("Actual CPU render: song and album text bounds match at widths 500, 1000 and 1400. Navigation controls intentionally differ.\n")
-        } finally { deps.artwork.shutdown(); deps.settings.close() }
+            val expected = buildMap {
+                put("album-0", listOf(latest) + songs + albums.first())
+                songs.forEachIndexed { index, rect -> put("song-$index", listOf(rect)) }
+                albums.drop(1).forEachIndexed { index, rect -> put("album-" + (index + 1), listOf(rect)) }
+            }
+            assertEquals(expected, renderPreview(model, deps, width), "Catalogue bounds at width=$width")
+        }
+        try {
+            checkSlots(500, Rect(20f, 90f, 420f, 228f), listOf(20..480), listOf(
+                Rect(20f, 538f, 240f, 808f), Rect(260f, 538f, 480f, 808f),
+                Rect(20f, 832f, 240f, 900f), Rect(260f, 832f, 480f, 900f)))
+            checkSlots(1000, Rect(36f, 90f, 340f, 228f), listOf(372..658, 678..964), listOf(
+                Rect(36f, 332f, 205f, 551f), Rect(225f, 332f, 394f, 551f),
+                Rect(414f, 332f, 584f, 552f), Rect(604f, 332f, 774f, 552f)))
+            checkSlots(1400, Rect(40f, 90f, 344f, 228f), listOf(376..690, 710..1025, 1045..1360), listOf(
+                Rect(40f, 332f, 244f, 586f), Rect(264f, 332f, 468f, 586f),
+                Rect(488f, 332f, 691f, 585f), Rect(711f, 332f, 914f, 585f)))
+        } finally { deps.close() }
     }
 
     @Test fun songShelfPagesWithoutExpandingAndSearchFindsTheLastTrack() {
@@ -549,10 +578,7 @@ class ArtistArtworkRuntimeTest {
             clickDescription(scene, "返回")
             repeat(5) { index -> renderFrame(scene, File(animationOutput, "screen-pop-${(index + 1).toString().padStart(3, '0')}.png")) }
             assertTrue(textNodes(scene).contains("最新添加"), "The returning page must already be composed during pop")
-            assertTrue(nodes(scene).none { node ->
-                node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.any { it.text == "全部歌曲" } &&
-                    node.boundsInRoot.height > 28f
-            }, "The outgoing song page must not expose its actions while it is fading out")
+            assertTrue(nodes(scene).none(::isFullSongHeading), "The outgoing song page must not expose its actions while it is fading out")
             renderFrames(scene)
             assertTrue(textNodes(scene).contains("最新添加"))
             assertEquals(before, songBounds(scene))
@@ -691,22 +717,20 @@ class ArtistArtworkRuntimeTest {
         } finally { scene.close() }
     }
 
-    private fun renderPreview(model: ArtistPageModel, deps: ArtistScreenDeps, width: Int, legacy: Boolean): Map<String, List<String>> {
+    private fun renderPreview(model: ArtistPageModel, deps: ArtistScreenDeps, width: Int): Map<String, List<Rect>> {
         val scene = ImageComposeScene(width, 900) {
             val plan = rememberArtistCatalog(model, width.dp, false, "", 0)
             LazyColumn(Modifier.fillMaxSize().background(ArtworkPalette.Fallback.backdropDeep)) {
                 item { Spacer(Modifier.height(40.dp)) }
-                if (legacy) item {
-                    LegacyArtistCatalog(model, deps, ArtworkPalette.Fallback, "", false, "", {}, {}, {}, {}, {})
-                } else artistCatalog(plan, deps, ArtworkPalette.Fallback, "", false, "", {}, {}, {}, {}, {}, {}, {})
+                artistCatalog(plan, deps, ArtworkPalette.Fallback, "", false, "", {}, {}, {}, {}, {}, {}, {})
             }
         }
         try {
             renderFrames(scene)
-            save(scene, File(output, "${if (legacy) "old" else "paged"}-preview-$width.png"))
+            save(scene, File(output, "paged-preview-$width.png"))
             return nodes(scene).flatMap { node -> node.config.getOrElse(SemanticsProperties.Text) { emptyList() }
                 .filter { it.text.startsWith("song-") || it.text.startsWith("album-") }
-                .map { it.text to node.boundsInRoot.toString() } }.groupBy({ it.first }, { it.second })
+                .map { it.text to node.boundsInRoot } }.groupBy({ it.first }, { it.second })
         } finally { scene.close() }
     }
 
@@ -781,10 +805,11 @@ class ArtistArtworkRuntimeTest {
         it.config.getOrElse(SemanticsProperties.Text) { emptyList() }.any { value -> value.text == text }
     }.boundsInRoot
 
-    private fun fullSongHeading(scene: ImageComposeScene): SemanticsNode = nodes(scene).first {
-        it.config.getOrElse(SemanticsProperties.Text) { emptyList() }.any { value -> value.text == "全部歌曲" } &&
-            it.boundsInRoot.height > 28f
-    }
+    private fun isFullSongHeading(node: SemanticsNode): Boolean =
+        node.config.contains(SemanticsProperties.Heading) &&
+            node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.any { it.text == "全部歌曲" }
+
+    private fun fullSongHeading(scene: ImageComposeScene): SemanticsNode = nodes(scene).first(::isFullSongHeading)
 
     private fun shelfIsMoving(scene: ImageComposeScene): Boolean = nodes(scene).any {
         it.config.getOrElse(SemanticsProperties.StateDescription) { "" }.contains("切换中")

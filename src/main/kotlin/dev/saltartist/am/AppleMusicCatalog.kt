@@ -86,6 +86,41 @@ class AppleMusicCatalog(
         return deleted
     }
 
+    /**
+     * Remove cached Apple Music images and metadata entries older than [maxAgeMs].
+     * Never touches user-authored photos, logos, profiles, or in-progress `.part` files.
+     */
+    fun pruneExpired(maxAgeMs: Long, now: Long = System.currentTimeMillis()): Int {
+        require(maxAgeMs > 0L)
+        ensureLoaded()
+        val cutoff = now - maxAgeMs
+        var removed = 0
+        synchronized(this) {
+            val staleKeys = memory.entries.mapNotNull { (key, artist) ->
+                val latest = maxOf(artist.fetchedAt, artist.detailsFetchedAt, artist.motionCheckedAt)
+                if (latest in 1L..cutoff) key else null
+            }
+            if (staleKeys.isNotEmpty()) {
+                staleKeys.forEach { memory.remove(it) }
+                removed += staleKeys.size
+                if (memory.isEmpty()) {
+                    metaFile?.delete()
+                } else {
+                    saveCache()
+                }
+            }
+            avatars.entries.removeIf { (_, hit) -> hit.checkedAt <= cutoff }
+            imageDir?.listFiles()?.forEach { file ->
+                if (file.isFile && !file.name.startsWith("motion-") && !file.name.endsWith(".part") &&
+                    file.lastModified() in 1L..cutoff && file.delete()
+                ) {
+                    removed++
+                }
+            }
+        }
+        return removed
+    }
+
     fun isFresh(artistName: String, policy: ArtistLanguagePolicy, identity: ArtistIdentityPolicy,
                 maxAgeMs: Long = CACHE_TTL_MS, visual: ArtistVisualPolicy? = null): Boolean {
         val now = System.currentTimeMillis()

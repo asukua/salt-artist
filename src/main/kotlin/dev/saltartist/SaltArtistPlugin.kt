@@ -37,11 +37,13 @@ import dev.saltartist.hook.HookTargets
 import dev.saltartist.hook.hostArchiveSha256
 import dev.saltartist.settings.ArtistProfileStore
 import dev.saltartist.settings.ArtistSettings
+import dev.saltartist.settings.DirectoryBackgroundMode
 import dev.saltartist.ui.ArtistScreen
 import dev.saltartist.ui.ArtistDirectoryAvatar
 import dev.saltartist.ui.ArtistDirectoryHost
 import dev.saltartist.ui.ArtistScreenDeps
 import dev.saltartist.ui.SaltText
+import dev.saltartist.ui.pickImageFile
 import java.io.File
 
 /**
@@ -95,20 +97,22 @@ class SaltArtistPlugin(pluginContext: PluginContext) : SpwPlugin(pluginContext) 
         log.log("permissions class-transform=$classTransform library-read=$libraryRead")
 
         val pluginDir = resolvePluginDir()
+        val settings = ArtistSettings(config)
         val catalog = AppleMusicCatalog(pluginDir, log)
-        val store = ArtworkStore(pluginDir, log, catalog)
+        val store = ArtworkStore(pluginDir, log, catalog) { settings.read().autoClearCacheAfter30Days }
         val screenDeps = ArtistScreenDeps(
             repository = ArtistRepository(log),
             artwork = store,
             playback = PlaybackBridge(log),
             navigation = NavigationBridge(log),
-            settings = ArtistSettings(config),
+            settings = settings,
             profiles = ArtistProfileStore(pluginDir, log),
             log = log,
             directoryTargets = targets.directory,
             nativeTrackProfile = targets.nativeTrackProfile,
         )
         deps = screenDeps
+        screenDeps.startCacheMaintenance()
         screenDeps.repository.ensureLoaded()
 
         hookHandle = runCatching {
@@ -301,6 +305,48 @@ class SaltArtistPlugin(pluginContext: PluginContext) : SpwPlugin(pluginContext) 
 
         @JvmStatic
         fun cancelArtistDownloads() { activeDeps?.cancelArtistDownloads() }
+
+        @JvmStatic
+        fun pickDirectoryBackgroundImage() {
+            Thread({
+                val file = pickImageFile("选择自定义背景图片") ?: return@Thread
+                val saved = activeDeps?.let { runtime ->
+                    val current = runtime.settings.read().directoryBackground
+                    runtime.settings.setDirectoryBackground(
+                        current.copy(mode = DirectoryBackgroundMode.CUSTOM, imagePath = file.absolutePath),
+                    )
+                } ?: runCatching {
+                    val store = WorkshopApi.manager.createConfigManager().getConfig(CONFIG_FILE)
+                    store.set(ArtistSettings.KEY_DIRECTORY_BACKGROUND, DirectoryBackgroundMode.CUSTOM.name)
+                    store.set(ArtistSettings.KEY_DIRECTORY_IMAGE, file.absolutePath)
+                    store.save()
+                }.getOrDefault(false)
+                runCatching {
+                    WorkshopApi.ui.toast(
+                        if (saved) "已设置背景图片：${file.name}" else "保存背景图片失败，请重试",
+                        if (saved) WorkshopApi.Ui.ToastType.Success else WorkshopApi.Ui.ToastType.Warning,
+                    )
+                }
+            }, "salt-artist-pick-bg").apply { isDaemon = true }.start()
+        }
+
+        @JvmStatic
+        fun clearDirectoryBackgroundImage() {
+            val saved = activeDeps?.let { runtime ->
+                val current = runtime.settings.read().directoryBackground
+                runtime.settings.setDirectoryBackground(current.copy(imagePath = ""))
+            } ?: runCatching {
+                val store = WorkshopApi.manager.createConfigManager().getConfig(CONFIG_FILE)
+                store.set(ArtistSettings.KEY_DIRECTORY_IMAGE, "")
+                store.save()
+            }.getOrDefault(false)
+            runCatching {
+                WorkshopApi.ui.toast(
+                    if (saved) "已清除自定义背景图片，将使用纯色背景" else "清除背景图片失败，请重试",
+                    if (saved) WorkshopApi.Ui.ToastType.Success else WorkshopApi.Ui.ToastType.Warning,
+                )
+            }
+        }
 
         @JvmStatic
         fun openPhotoDirectory() {

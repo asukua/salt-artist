@@ -15,7 +15,8 @@ import dev.saltartist.bridge.HostTypography
 
 /** Read in composition so a change to Salt Player's font strategy also updates us. */
 @Composable
-internal fun hostFontFamily(): FontFamily? = HostTypography.textStyleLocal?.current?.fontFamily
+internal fun hostFontFamily(): FontFamily? =
+    HostTypography.textStyleLocal?.current?.fontFamily ?: ArtistTitleTypography.uiFallbackFamily
 
 /**
  * 统一文本入口。宿主不一定加载 Material3，这里只依赖 foundation 的 BasicText，
@@ -33,6 +34,7 @@ internal fun SaltText(
     maxLines: Int = 1,
     align: TextAlign? = null,
     overflow: TextOverflow = TextOverflow.Ellipsis,
+    tabularNums: Boolean = false,
 ) {
     BasicText(
         text = text,
@@ -45,6 +47,7 @@ internal fun SaltText(
             letterSpacing = letterSpacing,
             lineHeight = lineHeight,
             textAlign = align ?: TextAlign.Unspecified,
+            fontFeatureSettings = if (tabularNums) "tnum" else null,
         ),
         maxLines = maxLines,
         overflow = overflow,

@@ -1,5 +1,10 @@
 package dev.saltartist.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,25 +43,30 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.saltartist.artwork.ArtworkPalette
 import dev.saltartist.artwork.Artwork
+import dev.saltartist.artwork.ArtworkPalette
+import dev.saltartist.artwork.heroGlassIconColor
+import dev.saltartist.artwork.heroPrimaryContentColor
 import dev.saltartist.data.ArtistAlbum
 import dev.saltartist.data.ArtistPageModel
 import dev.saltartist.data.ArtistTrack
@@ -71,8 +81,13 @@ internal data class ArtistCatalogPlan(
 )
 
 @Composable
-internal fun rememberArtistCatalog(model: ArtistPageModel, width: Dp, searchActive: Boolean,
-                                   searchQuery: String, page: Int): ArtistCatalogPlan {
+internal fun rememberArtistCatalog(
+    model: ArtistPageModel,
+    width: Dp,
+    searchActive: Boolean,
+    searchQuery: String,
+    page: Int,
+): ArtistCatalogPlan {
     val albums = remember(model.albums) {
         model.albums.sortedWith(compareByDescending<ArtistAlbum> { it.year }.thenBy { it.title }.thenBy { it.artist })
     }
@@ -81,14 +96,16 @@ internal fun rememberArtistCatalog(model: ArtistPageModel, width: Dp, searchActi
     val tracks = remember(model.tracks, query) {
         filterArtistSongs(model.tracks, query)
     }
-    val padding = if (width < 560.dp) 20.dp else 32.dp
-    val innerWidth = (width - padding * 2).coerceAtMost(1280.dp)
-    val sideBySide = innerWidth >= 800.dp && albums.isNotEmpty()
-    val songWidth = innerWidth - if (sideBySide) 300.dp else 0.dp
-    val columns = when { songWidth >= 720.dp -> 3; songWidth >= 470.dp -> 2; else -> 1 }
-    val albumColumns = when { innerWidth >= 1100.dp -> 6; innerWidth >= 860.dp -> 5; innerWidth >= 620.dp -> 4; else -> 2 }
-    return ArtistCatalogPlan(albums, latest, tracks, model.trackCount, query, padding, sideBySide,
-        albumColumns, CatalogSongLayout(tracks.size, columns, page), songWidth / columns >= 270.dp)
+    val padding = if (width < 560.dp) 20.dp else 36.dp
+    val innerWidth = (width - padding * 2).coerceAtMost(1320.dp)
+    val sideBySide = innerWidth >= 820.dp && albums.isNotEmpty()
+    val songWidth = innerWidth - if (sideBySide) 336.dp else 0.dp
+    val columns = when { songWidth >= 760.dp -> 3; songWidth >= 480.dp -> 2; else -> 1 }
+    val albumColumns = when { innerWidth >= 1120.dp -> 6; innerWidth >= 880.dp -> 5; innerWidth >= 620.dp -> 4; else -> 2 }
+    return ArtistCatalogPlan(
+        albums, latest, tracks, model.trackCount, query, padding, sideBySide,
+        albumColumns, CatalogSongLayout(tracks.size, columns, page), songWidth / columns >= 260.dp,
+    )
 }
 
 /** Only the fixed-size overview and visible song/album rows are composed. */
@@ -106,24 +123,25 @@ internal fun LazyListScope.artistCatalog(
     onShuffle: () -> Unit,
     onPageChange: (Int) -> Unit,
     onShowAll: () -> Unit,
+    glass: HostGlassScope? = null,
 ) {
     item(key = "catalogue", contentType = "overview") {
         CatalogContainer(plan) {
-            Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 @Composable fun songs(modifier: Modifier) = CatalogSongs(
                     plan, deps, palette, currentTrackId, searchActive, searchQuery,
-                    onPageChange, onShowAll, onSearchQueryChange, onPlayTrack, onShuffle, modifier,
+                    onPageChange, onShowAll, onSearchQueryChange, onPlayTrack, onShuffle, modifier, glass,
                 )
                 if (plan.sideBySide) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                         val album = checkNotNull(plan.latest)
-                        LatestAdded(album, deps, palette, { onOpenAlbum(album) }, { onPlayAlbum(album) }, Modifier.width(272.dp))
+                        LatestAdded(album, deps, palette, { onOpenAlbum(album) }, { onPlayAlbum(album) }, Modifier.width(304.dp), glass)
                         songs(Modifier.weight(1f))
                     }
                 } else {
                     plan.latest?.let { album ->
-                        LatestAdded(album, deps, palette, { onOpenAlbum(album) }, { onPlayAlbum(album) }, Modifier.widthIn(max = 380.dp).fillMaxWidth())
-                        Spacer(Modifier.height(22.dp))
+                        LatestAdded(album, deps, palette, { onOpenAlbum(album) }, { onPlayAlbum(album) }, Modifier.widthIn(max = 400.dp).fillMaxWidth(), glass)
+                        Spacer(Modifier.height(26.dp))
                     }
                     songs(Modifier.fillMaxWidth())
                 }
@@ -134,35 +152,38 @@ internal fun LazyListScope.artistCatalog(
         item(key = "album-heading", contentType = "heading") {
             CatalogContainer(plan) {
                 Column {
-                    Spacer(Modifier.height(26.dp))
+                    Spacer(Modifier.height(34.dp))
                     CatalogSectionTitle("专辑", "${plan.albums.size} 张", palette)
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(14.dp))
                 }
             }
         }
-        items((plan.albums.size + plan.albumColumns - 1) / plan.albumColumns,
-            key = { "album-row:$it:${plan.albumColumns}" }, contentType = { "album-row" }) { row ->
+        items(
+            (plan.albums.size + plan.albumColumns - 1) / plan.albumColumns,
+            key = { "album-row:$it:${plan.albumColumns}" },
+            contentType = { "album-row" },
+        ) { row ->
             CatalogContainer(plan) {
                 Column {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         repeat(plan.albumColumns) { column ->
                             val album = plan.albums.getOrNull(row * plan.albumColumns + column)
                             if (album == null) Spacer(Modifier.weight(1f))
-                            else CatalogAlbum(album, deps, palette, { onOpenAlbum(album) }, { onPlayAlbum(album) }, Modifier.weight(1f))
+                            else CatalogAlbum(album, deps, palette, { onOpenAlbum(album) }, { onPlayAlbum(album) }, Modifier.weight(1f), glass)
                         }
                     }
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(24.dp))
                 }
             }
         }
     }
-    item(key = "catalogue-bottom", contentType = "spacing") { Spacer(Modifier.height(24.dp)) }
+    item(key = "catalogue-bottom", contentType = "spacing") { Spacer(Modifier.height(28.dp)) }
 }
 
 @Composable
 private fun CatalogContainer(plan: ArtistCatalogPlan, content: @Composable () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(horizontal = plan.sidePadding), contentAlignment = Alignment.TopCenter) {
-        Box(Modifier.widthIn(max = 1280.dp).fillMaxWidth()) { content() }
+        Box(Modifier.widthIn(max = 1320.dp).fillMaxWidth()) { content() }
     }
 }
 
@@ -174,39 +195,95 @@ private fun LatestAdded(
     onOpen: () -> Unit,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
+    glass: HostGlassScope? = null,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
+    val cardInteraction = remember { MutableInteractionSource() }
+    val cardHovered by cardInteraction.collectIsHoveredAsState()
+    val playInteraction = remember { MutableInteractionSource() }
+    val playHovered by playInteraction.collectIsHoveredAsState()
+    val cardBg by animateColorAsState(
+        targetValue = if (cardHovered) Color.White.copy(alpha = 0.055f) else Color.Transparent,
+        animationSpec = tween(150),
+        label = "latest-card-bg",
+    )
+    val primaryContent = remember(palette.accent) { heroPrimaryContentColor(palette.accent) }
+    val accentIcon = remember(palette.accent) { heroGlassIconColor(palette.accent) }
+    val playBg by animateColorAsState(
+        targetValue = when {
+            playHovered -> palette.accent
+            cardHovered -> ArtistGlassTokens.PillHover
+            else -> ArtistGlassTokens.PillFill
+        },
+        animationSpec = tween(140),
+        label = "latest-play-bg",
+    )
     Column(modifier) {
         CatalogSectionTitle("最新添加", "", palette)
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         Row(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(5.dp))
-                .background(Color.White.copy(alpha = if (hovered) 0.035f else 0f))
-                .hoverable(interaction)
+                .clip(RoundedCornerShape(14.dp))
+                .background(cardBg)
+                .hoverable(cardInteraction)
                 .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onOpen),
+                .clickable(interactionSource = cardInteraction, indication = null, role = Role.Button, onClick = onOpen)
+                .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CatalogCover(album.coverTrackId, deps, palette, Modifier.size(112.dp), radius = 5)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f).padding(vertical = 3.dp)) {
-                // 宿主的 addedTime 是创建时间代理，不能显示成精确的添加日期。
-                SaltText("本地资料库", size = 11.sp, color = palette.onBackdrop.copy(alpha = 0.68f))
+            CatalogCover(album.coverTrackId, deps, palette, Modifier.size(122.dp), radius = 10)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
+                SaltText(
+                    if (album.year > 0) "${album.year} · 专辑" else "本地资料库",
+                    size = 11.5.sp,
+                    color = palette.onBackdrop.copy(alpha = 0.56f),
+                    tabularNums = true,
+                )
                 Spacer(Modifier.height(5.dp))
-                SaltText(album.title, size = 12.sp, weight = FontWeight.Medium, color = palette.onBackdrop, maxLines = 2)
+                SaltText(
+                    album.title,
+                    size = 14.5.sp,
+                    weight = FontWeight.SemiBold,
+                    color = palette.onBackdrop,
+                    maxLines = 2,
+                    lineHeight = 20.sp,
+                )
                 Spacer(Modifier.height(4.dp))
-                SaltText("${album.trackCount} 首歌曲", size = 11.sp, color = palette.onBackdrop.copy(alpha = 0.68f))
-                Spacer(Modifier.height(10.dp))
-                Box(
-                    Modifier.size(25.dp).clip(CircleShape)
-                        .background(Color.White.copy(alpha = if (hovered) 0.18f else 0.09f))
+                SaltText(
+                    "${album.trackCount} 首歌曲",
+                    size = 12.sp,
+                    color = palette.onBackdrop.copy(alpha = 0.62f),
+                    tabularNums = true,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    Modifier.height(30.dp)
+                        .then(
+                            when {
+                                glass != null -> Modifier.liquidGlass(
+                                    glass, CircleShape, hovered = playHovered || cardHovered,
+                                    accent = if (playHovered) palette.accent else null, shadow = false,
+                                )
+                                else -> Modifier.clip(CircleShape).background(playBg)
+                            },
+                        )
+                        .hoverable(playInteraction)
+                        .pointerHoverIcon(PointerIcon.Hand)
                         .semantics { contentDescription = "播放专辑" }
-                        .clickable(role = Role.Button, onClick = onPlay),
-                    contentAlignment = Alignment.Center,
+                        .clickable(interactionSource = playInteraction, indication = null, role = Role.Button, onClick = onPlay)
+                        .padding(horizontal = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    PlayGlyph(palette.onBackdrop, 10.dp)
+                    Box(Modifier.offset(x = 0.5.dp)) {
+                        PlayGlyph(if (playHovered) primaryContent else accentIcon, 10.5.dp)
+                    }
+                    SaltText(
+                        "播放",
+                        size = 12.sp,
+                        weight = FontWeight.Medium,
+                        color = if (playHovered) primaryContent else ArtistGlassTokens.RestingIcon,
+                    )
                 }
             }
         }
@@ -227,6 +304,7 @@ private fun CatalogSongs(
     onPlayTrack: (ArtistTrack) -> Unit,
     onShuffle: () -> Unit,
     modifier: Modifier = Modifier,
+    glass: HostGlassScope? = null,
 ) {
     BoxWithConstraints(modifier) {
         val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
@@ -244,57 +322,94 @@ private fun CatalogSongs(
         val direction = motion.direction
         val shownPage = motion.page
         val countText = if (query.isNotBlank()) "${tracks.size}/$totalCount 首" else "$totalCount 首"
+        val ready = !motion.isRunning && motion.page == layout.page
+        val titleInteraction = remember { MutableInteractionSource() }
+        val titleHovered by titleInteraction.collectIsHoveredAsState()
         Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().height(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.pointerHoverIcon(PointerIcon.Hand).clickable(role = Role.Button, onClick = onShowAll),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    SaltText("全部歌曲", size = 16.sp, weight = FontWeight.SemiBold, color = palette.onBackdrop)
-                    Spacer(Modifier.width(3.dp))
-                    ChevronRightGlyph(palette.onBackdrop.copy(alpha = 0.6f), 10.dp)
+            Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .hoverable(titleInteraction)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(interactionSource = titleInteraction, indication = null, role = Role.Button, onClick = onShowAll)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SaltText(
+                        "全部歌曲",
+                        size = 18.sp,
+                        weight = FontWeight.Bold,
+                        letterSpacing = (-0.2).sp,
+                        color = palette.onBackdrop,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    ChevronRightGlyph(palette.onBackdrop.copy(alpha = if (titleHovered) 0.92f else 0.56f), 12.dp)
                 }
-                Spacer(Modifier.width(5.dp))
-                SaltText(countText, size = 11.sp, color = palette.onBackdrop.copy(alpha = 0.58f))
+                Spacer(Modifier.width(8.dp))
+                SaltText(countText, size = 12.sp, color = palette.onBackdrop.copy(alpha = 0.52f), tabularNums = true)
                 Spacer(Modifier.weight(1f))
-                CatalogShuffle(palette, enabled = totalCount > 0, onShuffle = onShuffle)
+                CatalogShuffle(palette, enabled = totalCount > 0, onShuffle = onShuffle, glass = glass)
+                if (layout.pageCount > 1) {
+                    Spacer(Modifier.width(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CatalogPageButton(
+                            next = false,
+                            palette = palette,
+                            enabled = ready && layout.hasPrevious,
+                            onClick = { onPageChange(layout.page - 1) },
+                            glass = glass,
+                        )
+                        CatalogPageButton(
+                            next = true,
+                            palette = palette,
+                            enabled = ready && layout.hasNext,
+                            onClick = { onPageChange(layout.page + 1) },
+                            glass = glass,
+                        )
+                    }
+                }
             }
-            Spacer(Modifier.height(7.dp))
+            Spacer(Modifier.height(10.dp))
             if (searchActive) {
-                CatalogSearch(searchQuery, palette, onSearchQueryChange)
-                Spacer(Modifier.height(7.dp))
+                CatalogSearch(searchQuery, palette, onSearchQueryChange, glass)
+                Spacer(Modifier.height(10.dp))
             }
             if (tracks.isEmpty()) {
                 SaltText(
                     if (query.isNotBlank()) "没有匹配的歌曲" else "曲库中暂无该艺人的歌曲",
-                    size = 12.sp,
-                    color = palette.onBackdrop.copy(alpha = 0.65f),
-                    modifier = Modifier.padding(vertical = 12.dp),
+                    size = 13.sp,
+                    color = palette.onBackdrop.copy(alpha = 0.62f),
+                    modifier = Modifier.padding(vertical = 16.dp),
                 )
             } else {
-                Box(Modifier.fillMaxWidth().heightIn(min = if (layout.pageCount > 1) 140.dp else 0.dp)
-                    .semantics { stateDescription = "第 ${shownPage + 1} 页，共 ${layout.pageCount} 页" + if (transitioning) "，切换中" else "" }) {
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = if (layout.pageCount > 1) 166.dp else 0.dp)
+                        .semantics {
+                            stateDescription = "第 ${shownPage + 1} 页，共 ${layout.pageCount} 页" + if (transitioning) "，切换中" else ""
+                        },
+                ) {
                     Box(Modifier.fillMaxWidth().clipToBounds()) {
                         motion.previousPage?.let { page ->
                             key("outgoing", page) {
-                                CatalogSongPage(plan, CatalogSongLayout(tracks.size, layout.maxColumns, page), deps,
+                                CatalogSongPage(
+                                    plan, CatalogSongLayout(tracks.size, layout.maxColumns, page), deps,
                                     palette, currentTrackId, false, onPlayTrack,
                                     Modifier.graphicsLayer { translationX = -direction * motion.fraction * widthPx }
-                                        .clearAndSetSemantics { })
+                                        .clearAndSetSemantics { },
+                                )
                             }
                         }
                         key("current", shownPage) {
-                            CatalogSongPage(plan, CatalogSongLayout(tracks.size, layout.maxColumns, shownPage), deps,
+                            CatalogSongPage(
+                                plan, CatalogSongLayout(tracks.size, layout.maxColumns, shownPage), deps,
                                 palette, currentTrackId, !transitioning, onPlayTrack,
                                 Modifier.graphicsLayer {
                                     translationX = if (transitioning) direction * (1f - motion.fraction) * widthPx else 0f
-                                }
+                                },
                             )
                         }
                     }
-                    val ready = !motion.isRunning && motion.page == layout.page
-                    if (layout.hasPrevious) CatalogPageArrow(false, palette, ready, { onPageChange(layout.page - 1) },
-                        Modifier.align(Alignment.CenterStart).offset(x = (-20).dp))
-                    if (layout.hasNext) CatalogPageArrow(true, palette, ready, { onPageChange(layout.page + 1) },
-                        Modifier.align(Alignment.CenterEnd).offset(x = 20.dp))
                 }
             }
         }
@@ -302,18 +417,36 @@ private fun CatalogSongs(
 }
 
 @Composable
-private fun CatalogSongPage(plan: ArtistCatalogPlan, layout: CatalogSongLayout, deps: ArtistScreenDeps,
-                            palette: ArtworkPalette, currentTrackId: String, enabled: Boolean,
-                            onPlayTrack: (ArtistTrack) -> Unit, modifier: Modifier) {
-    val compactWidth = (320 * layout.columns + 18 * (layout.columns - 1).coerceAtLeast(0)).dp
-    Row(modifier.widthIn(max = compactWidth).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-        repeat(layout.columns) { column ->
-            Column(Modifier.weight(1f)) {
-                repeat(layout.rows) { row ->
-                    layout.index(row, column)?.let { index ->
-                        val track = plan.tracks[index]
-                        CatalogTrack(track, deps, palette, currentTrackId.isNotBlank() && track.id == currentTrackId,
-                            layout.divider(row, column), plan.showDuration, enabled) { onPlayTrack(track) }
+private fun CatalogSongPage(
+    plan: ArtistCatalogPlan,
+    layout: CatalogSongLayout,
+    deps: ArtistScreenDeps,
+    palette: ArtworkPalette,
+    currentTrackId: String,
+    enabled: Boolean,
+    onPlayTrack: (ArtistTrack) -> Unit,
+    modifier: Modifier,
+) {
+    // 始终按网格完整列槽排布（与专辑网格一致），1 首或 4 首歌的艺人也保持均衡列宽并与顶部标题栏对齐。
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        repeat(layout.maxColumns) { column ->
+            if (column >= layout.columns) {
+                Spacer(Modifier.weight(1f))
+            } else {
+                Column(Modifier.weight(1f)) {
+                    repeat(layout.rows) { row ->
+                        layout.index(row, column)?.let { index ->
+                            val track = plan.tracks[index]
+                            val isCurrent = currentTrackId.isNotBlank() && track.id == currentTrackId
+                            val nextCurrent = layout.index(row + 1, column)?.let { nextIdx ->
+                                currentTrackId.isNotBlank() && plan.tracks[nextIdx].id == currentTrackId
+                            } == true
+                            CatalogTrack(
+                                track, deps, palette, isCurrent,
+                                layout.divider(row, column) && !isCurrent && !nextCurrent,
+                                plan.showDuration, enabled,
+                            ) { onPlayTrack(track) }
+                        }
                     }
                 }
             }
@@ -322,17 +455,33 @@ private fun CatalogSongPage(plan: ArtistCatalogPlan, layout: CatalogSongLayout, 
 }
 
 @Composable
-private fun CatalogPageArrow(next: Boolean, palette: ArtworkPalette, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun CatalogPageButton(next: Boolean, palette: ArtworkPalette, enabled: Boolean, onClick: () -> Unit, glass: HostGlassScope? = null) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    Box(modifier.width(20.dp).height(48.dp).clip(RoundedCornerShape(5.dp))
-        .background(palette.onBackdrop.copy(alpha = if (hovered) 0.10f else 0.035f))
-        .hoverable(interaction).pointerHoverIcon(PointerIcon.Hand)
-        .semantics { contentDescription = if (next) "下一页歌曲" else "上一页歌曲" }
-        .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center) {
-        if (next) ChevronRightGlyph(palette.onBackdrop.copy(alpha = 0.72f), 13.dp)
-        else BackGlyph(palette.onBackdrop.copy(alpha = 0.72f), 13.dp)
+    val bg by animateColorAsState(
+        targetValue = when {
+            !enabled -> Color.White.copy(alpha = 0.045f)
+            hovered -> ArtistGlassTokens.PillHover
+            else -> ArtistGlassTokens.PillFill
+        },
+        animationSpec = tween(130),
+        label = "page-btn-bg",
+    )
+    val tint = palette.onBackdrop.copy(alpha = if (!enabled) 0.26f else if (hovered) 0.96f else 0.88f)
+    Box(
+        Modifier.size(30.dp)
+            .then(
+                if (glass != null) Modifier.graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+                    .liquidGlass(glass, CircleShape, hovered = hovered && enabled, shadow = false, interactive = enabled)
+                else Modifier.clip(CircleShape).background(bg),
+            )
+            .hoverable(interaction, enabled = enabled)
+            .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+            .semantics { contentDescription = if (next) "下一页歌曲" else "上一页歌曲" }
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (next) ChevronRightGlyph(tint, 11.dp) else BackGlyph(tint, 11.dp)
     }
 }
 
@@ -349,51 +498,113 @@ internal fun CatalogTrack(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val background = when {
-        current -> palette.accent.copy(alpha = 0.10f)
-        hovered -> Color.White.copy(alpha = 0.04f)
-        else -> Color.Transparent
-    }
+    val activeAccent = remember(palette.accent) { heroGlassIconColor(palette.accent) }
+    val background by animateColorAsState(
+        targetValue = when {
+            hovered -> Color.White.copy(alpha = 0.07f)
+            current -> Color.White.copy(alpha = 0.045f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(140),
+        label = "track-row-bg",
+    )
+    val overlayAlpha by animateFloatAsState(
+        targetValue = if (hovered && enabled) 1f else 0f,
+        animationSpec = tween(140),
+        label = "track-play-overlay",
+    )
     TrackContextArea(track, deps, palette, onPlay, enabled) {
         Column(Modifier.fillMaxWidth()) {
             Row(
-                Modifier.fillMaxWidth().height(46.dp)
-                    .clip(RoundedCornerShape(4.dp)).background(background)
-                    .hoverable(interaction).pointerHoverIcon(PointerIcon.Hand)
+                Modifier.fillMaxWidth().height(54.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(background)
+                    .hoverable(interaction, enabled = enabled)
+                    .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
                     .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onPlay)
-                    .padding(horizontal = 2.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CatalogCover(
-                    track.id, deps, palette,
-                    Modifier.size(34.dp).then(
-                        if (current) Modifier.border(1.dp, palette.accent.copy(alpha = 0.85f), RoundedCornerShape(3.dp)) else Modifier,
-                    ),
-                    radius = 3, maxSide = 96,
-                )
-                Spacer(Modifier.width(9.dp))
+                Box(Modifier.size(40.dp)) {
+                    CatalogCover(track.id, deps, palette, Modifier.fillMaxSize(), radius = 7, maxSide = 96)
+                    if (current && overlayAlpha <= 0.05f) {
+                        Box(
+                            Modifier.fillMaxSize()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color.Black.copy(alpha = 0.44f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            NowPlayingBarsGlyph(activeAccent, 14.dp)
+                        }
+                    }
+                    if (overlayAlpha > 0.01f) {
+                        Box(
+                            Modifier.fillMaxSize()
+                                .clip(RoundedCornerShape(7.dp))
+                                .graphicsLayer { alpha = overlayAlpha }
+                                .background(Color.Black.copy(alpha = 0.48f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(Modifier.offset(x = 0.5.dp)) {
+                                PlayGlyph(Color.White, 14.dp)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     SaltText(
                         track.title,
-                        size = 12.sp,
-                        weight = if (current) FontWeight.Medium else FontWeight.Normal,
-                        color = if (current) palette.accent else palette.onBackdrop,
+                        size = 13.5.sp,
+                        weight = FontWeight.Medium,
+                        color = if (current) activeAccent else palette.onBackdrop,
                     )
                     Spacer(Modifier.height(2.dp))
                     SaltText(
                         track.album.ifBlank { track.artist },
-                        size = 11.sp,
-                        color = palette.onBackdrop.copy(alpha = 0.62f),
+                        size = 12.sp,
+                        color = palette.onBackdrop.copy(alpha = 0.58f),
                     )
                 }
                 if (showDuration) {
-                    Spacer(Modifier.width(7.dp))
-                    SaltText(formatDuration(track.durationMs), size = 10.sp, color = palette.onBackdrop.copy(alpha = 0.48f))
+                    Spacer(Modifier.width(10.dp))
+                    SaltText(
+                        formatDuration(track.durationMs),
+                        size = 12.sp,
+                        color = palette.onBackdrop.copy(alpha = 0.46f),
+                        tabularNums = true,
+                    )
                 }
             }
             if (divider) {
-                Box(Modifier.fillMaxWidth().padding(start = 45.dp).height(1.dp).background(Color.White.copy(alpha = 0.07f)))
+                Box(
+                    Modifier.fillMaxWidth()
+                        .padding(start = 60.dp, end = 8.dp)
+                        .height(0.5.dp)
+                        .graphicsLayer { alpha = if (hovered) 0f else 1f }
+                        .background(Color.White.copy(alpha = 0.06f)),
+                )
             }
+        }
+    }
+}
+
+/** Apple Music 风格正在播放声波指示图标，取代之前突兀的整行彩色底块与封面粗框。 */
+@Composable
+internal fun NowPlayingBarsGlyph(color: Color, box: Dp = 14.dp) {
+    Canvas(Modifier.size(box)) {
+        val barWidth = size.width * 0.17f
+        val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
+        val heights = floatArrayOf(0.52f, 0.88f, 0.66f)
+        val xs = floatArrayOf(0.14f, 0.415f, 0.69f)
+        for (i in 0 until 3) {
+            val h = size.height * heights[i]
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(size.width * xs[i], size.height * 0.90f - h),
+                size = Size(barWidth, h),
+                cornerRadius = radius,
+            )
         }
     }
 }
@@ -406,39 +617,84 @@ private fun CatalogAlbum(
     onOpen: () -> Unit,
     onPlay: () -> Unit,
     modifier: Modifier,
+    glass: HostGlassScope? = null,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
+    val cardInteraction = remember { MutableInteractionSource() }
+    val hovered by cardInteraction.collectIsHoveredAsState()
+    val playInteraction = remember { MutableInteractionSource() }
+    val playHovered by playInteraction.collectIsHoveredAsState()
+    val coverScale by animateFloatAsState(
+        targetValue = if (hovered) 1.022f else 1f,
+        animationSpec = spring(stiffness = 420f, dampingRatio = 0.78f),
+        label = "album-scale",
+    )
+    val playAlpha by animateFloatAsState(
+        targetValue = if (hovered) 1f else 0f,
+        animationSpec = tween(160),
+        label = "album-play-alpha",
+    )
     Column(
-        modifier.clip(RoundedCornerShape(5.dp))
-            .hoverable(interaction).pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onOpen),
+        modifier
+            .hoverable(cardInteraction)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(interactionSource = cardInteraction, indication = null, role = Role.Button, onClick = onOpen),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-            CatalogCover(album.coverTrackId, deps, palette, Modifier.fillMaxSize(), radius = 5)
-            if (hovered) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.08f)))
+        Box(
+            Modifier.fillMaxWidth()
+                .aspectRatio(1f)
+                .graphicsLayer {
+                    scaleX = coverScale
+                    scaleY = coverScale
+                },
+        ) {
+            CatalogCover(album.coverTrackId, deps, palette, Modifier.fillMaxSize(), radius = 10)
+            if (playAlpha > 0.01f) {
                 Box(
-                    Modifier.align(Alignment.BottomEnd).padding(9.dp).size(28.dp)
-                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.48f))
+                    Modifier.fillMaxSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .graphicsLayer { alpha = playAlpha }
+                        .background(Color.Black.copy(alpha = 0.14f)),
+                )
+                Box(
+                    Modifier.align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                        .size(36.dp)
+                        .graphicsLayer { alpha = playAlpha }
+                        .clip(CircleShape)
+                        .background(
+                            if (playHovered) palette.accent
+                            else Color(0xFF1A1B1E).copy(alpha = 0.72f),
+                        )
+                        .hoverable(playInteraction)
+                        .pointerHoverIcon(PointerIcon.Hand)
                         .semantics { contentDescription = "播放专辑" }
-                        .clickable(role = Role.Button, onClick = onPlay),
+                        .clickable(interactionSource = playInteraction, indication = null, role = Role.Button, onClick = onPlay),
                     contentAlignment = Alignment.Center,
                 ) {
-                    PlayGlyph(Color.White, 12.dp)
+                    Box(Modifier.offset(x = 1.dp)) {
+                        PlayGlyph(if (playHovered) heroPrimaryContentColor(palette.accent) else Color.White, 14.dp)
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(7.dp))
-        SaltText(album.title, size = 12.sp, color = palette.onBackdrop, maxLines = 2)
+        Spacer(Modifier.height(10.dp))
+        SaltText(
+            album.title,
+            size = 13.5.sp,
+            weight = FontWeight.Medium,
+            color = palette.onBackdrop,
+            maxLines = 2,
+            lineHeight = 18.sp,
+        )
         Spacer(Modifier.height(3.dp))
         SaltText(
             buildList {
                 if (album.year > 0) add(album.year.toString())
                 add("${album.trackCount} 首")
             }.joinToString(" · "),
-            size = 11.sp,
-            color = palette.onBackdrop.copy(alpha = 0.62f),
+            size = 12.sp,
+            color = palette.onBackdrop.copy(alpha = 0.56f),
+            tabularNums = true,
         )
     }
 }
@@ -453,14 +709,18 @@ internal fun CatalogCover(
     maxSide: Int = 640,
 ) {
     val cover = rememberLibraryCover(trackId, deps, maxSide)
+    val shape = RoundedCornerShape(radius.dp)
     Box(
-        modifier.clip(RoundedCornerShape(radius.dp)).background(Color.White.copy(alpha = 0.045f)),
+        modifier
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.055f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.11f), shape),
         contentAlignment = Alignment.Center,
     ) {
         if (cover != null) {
             Image(cover.image, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
-            PlayGlyph(palette.onBackdrop.copy(alpha = 0.20f), 14.dp)
+            PlayGlyph(palette.onBackdrop.copy(alpha = 0.22f), 14.dp)
         }
     }
 }
@@ -485,59 +745,121 @@ internal fun rememberDirectoryCover(path: String?, deps: ArtistScreenDeps): Artw
 
 @Composable
 private fun CatalogSectionTitle(title: String, count: String, palette: ArtworkPalette) {
-    Row(Modifier.height(24.dp), verticalAlignment = Alignment.CenterVertically) {
-        SaltText(title, size = 16.sp, weight = FontWeight.SemiBold, color = palette.onBackdrop)
+    Row(Modifier.height(30.dp), verticalAlignment = Alignment.CenterVertically) {
+        SaltText(
+            title,
+            size = 18.sp,
+            weight = FontWeight.Bold,
+            letterSpacing = (-0.2).sp,
+            color = palette.onBackdrop,
+        )
         if (count.isNotEmpty()) {
             Spacer(Modifier.width(9.dp))
-            SaltText(count, size = 11.sp, color = palette.onBackdrop.copy(alpha = 0.58f))
+            SaltText(count, size = 12.sp, color = palette.onBackdrop.copy(alpha = 0.52f), tabularNums = true)
         }
     }
 }
 
 @Composable
-private fun CatalogShuffle(palette: ArtworkPalette, enabled: Boolean, onShuffle: () -> Unit) {
+private fun CatalogShuffle(palette: ArtworkPalette, enabled: Boolean, onShuffle: () -> Unit, glass: HostGlassScope? = null) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val primaryContent = remember(palette.accent) { heroPrimaryContentColor(palette.accent) }
+    val accentIcon = remember(palette.accent) { heroGlassIconColor(palette.accent) }
+    val bg by animateColorAsState(
+        targetValue = when {
+            !enabled -> Color.White.copy(alpha = 0.045f)
+            hovered -> palette.accent
+            else -> ArtistGlassTokens.PillFill
+        },
+        animationSpec = tween(140),
+        label = "shuffle-bg",
+    )
     Box(
-        Modifier.clip(RoundedCornerShape(4.dp))
+        Modifier.height(30.dp)
             .semantics { contentDescription = "随机播放" }
-            .background(Color.White.copy(alpha = if (hovered && enabled) 0.09f else 0f))
-            .hoverable(interaction).pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+            .then(
+                when {
+                    glass != null -> Modifier.graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+                        .liquidGlass(
+                            glass, CircleShape, hovered = hovered && enabled,
+                            accent = if (hovered && enabled) palette.accent else null,
+                            shadow = false, interactive = enabled,
+                        )
+                    else -> Modifier.clip(CircleShape).background(bg)
+                },
+            )
+            .hoverable(interaction, enabled = enabled)
+            .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, enabled = enabled, onClick = onShuffle),
         contentAlignment = Alignment.Center,
     ) {
-        Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            val color = palette.onBackdrop.copy(alpha = if (enabled) 0.75f else 0.25f)
-            ShuffleGlyph(color, 12.dp)
-            Spacer(Modifier.width(5.dp))
-            SaltText("随机播放", size = 11.sp, color = color)
+        Row(Modifier.padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+            ShuffleGlyph(
+                when {
+                    !enabled -> palette.onBackdrop.copy(alpha = 0.26f)
+                    hovered -> primaryContent
+                    else -> accentIcon
+                },
+                12.dp,
+            )
+            Spacer(Modifier.width(6.dp))
+            SaltText(
+                "随机播放",
+                size = 12.sp,
+                weight = FontWeight.Medium,
+                color = when {
+                    !enabled -> palette.onBackdrop.copy(alpha = 0.30f)
+                    hovered -> primaryContent
+                    else -> ArtistGlassTokens.RestingIcon
+                },
+            )
         }
     }
 }
 
 @Composable
-internal fun CatalogSearch(query: String, palette: ArtworkPalette, onQueryChange: (String) -> Unit) {
+internal fun CatalogSearch(
+    query: String,
+    palette: ArtworkPalette,
+    onQueryChange: (String) -> Unit,
+    glass: HostGlassScope? = null,
+) {
     val focusRequester = remember { FocusRequester() }
+    val shape = RoundedCornerShape(12.dp)
     LaunchedEffect(focusRequester) { focusRequester.requestFocus() }
     Row(
-        Modifier.fillMaxWidth().height(33.dp).clip(RoundedCornerShape(5.dp))
-            .background(palette.onBackdrop.copy(alpha = 0.035f))
-            .border(1.dp, palette.onBackdrop.copy(alpha = 0.08f), RoundedCornerShape(5.dp))
-            .padding(horizontal = 10.dp),
+        Modifier.fillMaxWidth().height(38.dp)
+            .then(
+                if (glass != null) {
+                    Modifier.liquidGlass(
+                        glass,
+                        shape,
+                        tintOverride = Color(0xFF0E1017).copy(alpha = 0.24f),
+                        shadow = false,
+                        interactive = false,
+                    )
+                } else {
+                    Modifier.clip(shape)
+                        .background(palette.onBackdrop.copy(alpha = 0.06f))
+                        .border(0.75.dp, palette.onBackdrop.copy(alpha = 0.12f), shape)
+                },
+            )
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SearchGlyph(palette.onBackdrop.copy(alpha = 0.5f), 12.dp)
-        Spacer(Modifier.width(9.dp))
+        SearchGlyph(palette.onBackdrop.copy(alpha = 0.56f), 14.dp)
+        Spacer(Modifier.width(10.dp))
         BasicTextField(
             value = query,
             onValueChange = onQueryChange,
             modifier = Modifier.weight(1f).focusRequester(focusRequester),
             singleLine = true,
-            textStyle = TextStyle(fontFamily = hostFontFamily(), color = palette.onBackdrop, fontSize = 12.sp),
+            textStyle = TextStyle(fontFamily = hostFontFamily(), color = palette.onBackdrop, fontSize = 13.sp),
             cursorBrush = SolidColor(palette.accent),
             decorationBox = { inner ->
                 if (query.isEmpty()) {
-                    SaltText("搜索歌曲或专辑", size = 12.sp, color = palette.onBackdrop.copy(alpha = 0.46f))
+                    SaltText("搜索歌曲或专辑", size = 13.sp, color = palette.onBackdrop.copy(alpha = 0.46f))
                 }
                 inner()
             },
@@ -545,9 +867,11 @@ internal fun CatalogSearch(query: String, palette: ArtworkPalette, onQueryChange
         if (query.isNotEmpty()) {
             Spacer(Modifier.width(8.dp))
             SaltText(
-                "清除", size = 11.sp, color = palette.onBackdrop.copy(alpha = 0.68f),
-                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(role = Role.Button) { onQueryChange("") }.padding(vertical = 5.dp),
+                "清除", size = 12.sp, weight = FontWeight.Medium, color = palette.onBackdrop.copy(alpha = 0.72f),
+                modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(role = Role.Button) { onQueryChange("") }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
             )
         }
     }

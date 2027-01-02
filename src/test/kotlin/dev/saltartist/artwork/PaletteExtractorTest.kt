@@ -58,6 +58,43 @@ class PaletteExtractorTest {
         assertEquals(ArtworkPalette.Fallback, PaletteExtractor.extract(transparentImage))
     }
 
+    @Test
+    fun extractsVibrantAccentFromChromaticLogoAndIgnoresWhiteLogo() {
+        val orangeLogo = BufferedImage(96, 96, BufferedImage.TYPE_INT_ARGB).apply {
+            for (y in 24 until 72) {
+                for (x in 16 until 80) setRGB(x, y, 0xFFEB5D17.toInt())
+            }
+        }
+        val orangeAccent = PaletteExtractor.extractLogoAccent(orangeLogo)
+        assertTrue(orangeAccent != null, "Expected vibrant accent from orange logo")
+        assertTrue(orangeAccent.red > orangeAccent.green && orangeAccent.green > orangeAccent.blue, "Expected warm orange hue, got $orangeAccent")
+
+        val whiteLogo = BufferedImage(96, 96, BufferedImage.TYPE_INT_ARGB).apply {
+            for (y in 24 until 72) {
+                for (x in 16 until 80) setRGB(x, y, 0xFFFFFFFF.toInt())
+            }
+        }
+        assertEquals(null, PaletteExtractor.extractLogoAccent(whiteLogo))
+    }
+
+    @Test
+    fun heroButtonForegroundAndGlassIconColorsMaintainStrongContrast() {
+        val accents = listOf(
+            Color(0xFFEB5D17), // AC/DC orange
+            Color(0xFFC8E4FF), // Adele sky blue
+            Color(0xFFF5C531), // Nirvana yellow
+            Color(0xFF2846B8), // Deep blue
+            Color(0xFF7B2CBF), // Deep violet
+        )
+        val glass = Color(0xFF1E1E22)
+        accents.forEach { accent ->
+            val primaryIcon = heroPrimaryContentColor(accent)
+            val glassIcon = heroGlassIconColor(accent)
+            assertTrue(contrast(primaryIcon, accent) >= 4.5f, "Primary play icon contrast failed for $accent")
+            assertTrue(contrast(glassIcon, glass) >= 4.5f, "Glass button icon contrast failed for $accent -> $glassIcon")
+        }
+    }
+
     private fun solidImage(rgb: Int): BufferedImage =
         BufferedImage(96, 96, BufferedImage.TYPE_INT_ARGB).apply {
             for (y in 0 until height) {

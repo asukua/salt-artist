@@ -28,6 +28,7 @@ internal class ArtistAvatarStore(
     private val pluginDir: File?,
     private val log: PluginLog,
     private val catalog: AppleMusicCatalog?,
+    private val autoExpireAfter30Days: () -> Boolean = { false },
 ) : AutoCloseable {
     private data class Result(val image: ImageBitmap?, val retryAt: Long = 0L)
     private val images = BoundedArtworkCache<String, Result>(512)
@@ -37,7 +38,7 @@ internal class ArtistAvatarStore(
     private val requests = ArtistArtworkRequests()
     private val inFlight = ConcurrentHashMap<String, Boolean>()
     private val localInFlight = ConcurrentHashMap<String, Boolean>()
-    private val local = Executors.newSingleThreadExecutor { task -> Thread(task, "salt-artist-avatar-cache").apply { isDaemon = true } }
+    private val local = Executors.newFixedThreadPool(2) { task -> Thread(task, "salt-artist-avatar-cache").apply { isDaemon = true } }
     private val remote = Executors.newSingleThreadExecutor { task -> Thread(task, "salt-artist-avatar-network").apply { isDaemon = true } }
     @Volatile private var closed = false
     private val activeKeys = ConcurrentHashMap<String, String>()
@@ -70,16 +71,23 @@ internal class ArtistAvatarStore(
                 try {
                     if (!isCurrent(name, key, generation)) return@execute
                     cat.cached(name, identity = identity) // Local-only metadata/file migration.
-                    val loaded = listOfNotNull(file(key), cat.avatarFile(name, identity)).firstNotNullOfOrNull { source ->
+                    val targetFile = file(key)
+                    val loaded = listOfNotNull(targetFile, cat.avatarFile(name, identity)).firstNotNullOfOrNull { source ->
                         source.takeIf { it.isFile && it.length() in 1..MAX_IMAGE_BYTES.toLong() }
-                            ?.let { runCatching { source to decode(source.readBytes()) }.getOrNull() }
+                            ?.let { runCatching { source to decode(source.readBytes(), encodeBytes = source != targetFile) }.getOrNull() }
                     }
                     val source = loaded?.first
                     val cached = loaded?.second
-                    if (cached != null) publish(name, key, generation, Result(cached.image)) {
-                        if (source != file(key)) persist(key, cached.bytes, checkNotNull(source).lastModified())
+                    val now = System.currentTimeMillis()
+                    if (cached != null) {
+                        if (source != null && source == targetFile && now - source.lastModified() >= TOUCH_INTERVAL_MS) {
+                            runCatching { source.setLastModified(now) }
+                        }
+                        publish(name, key, generation, Result(cached.image)) {
+                            if (source != targetFile) persist(key, cached.bytes, checkNotNull(source).lastModified())
+                        }
                     }
-                    val expired = source == null || System.currentTimeMillis() - source.lastModified() >= CACHE_TTL
+                    val expired = source == null || (autoExpireAfter30Days() && now - source.lastModified() >= CACHE_TTL)
                     if (allowRemote && (cached == null || expired) && inFlight.putIfAbsent(job, true) == null) {
                         runCatching { remote.execute { fetch(name, key, identity, generation, job, expired && cached != null) } }
                             .onFailure { inFlight.remove(job) }
@@ -133,15 +141,21 @@ internal class ArtistAvatarStore(
         file(key)?.let { destination -> runCatching { atomicCacheWrite(destination, bytes); destination.setLastModified(modified) } }
     }
     private data class Decoded(val image: ImageBitmap, val bytes: ByteArray?)
-    private fun decode(bytes: ByteArray): Decoded = Image.makeFromEncoded(bytes).use { source ->
+    private fun decode(bytes: ByteArray, encodeBytes: Boolean = true): Decoded = Image.makeFromEncoded(bytes).use { source ->
         require(acceptableImageDimensions(source.width, source.height))
+        if (!encodeBytes && source.width <= 320 && source.height <= 320) {
+            return Decoded(source.toComposeImageBitmap(), null)
+        }
         val scale = (320f / maxOf(source.width, source.height)).coerceAtMost(1f)
         val width = (source.width * scale).toInt().coerceAtLeast(1)
         val height = (source.height * scale).toInt().coerceAtLeast(1)
         Surface.makeRasterN32Premul(width, height).use { surface ->
             Paint().use { surface.canvas.drawImageRect(source, Rect.makeWH(width.toFloat(), height.toFloat()), it) }
             val snapshot = surface.makeImageSnapshot()
-            Decoded(snapshot.toComposeImageBitmap(), snapshot.encodeToData(EncodedImageFormat.JPEG, 90)?.use { it.bytes })
+            Decoded(
+                snapshot.toComposeImageBitmap(),
+                if (encodeBytes) snapshot.encodeToData(EncodedImageFormat.JPEG, 90)?.use { it.bytes } else null,
+            )
         }
     }
 
@@ -192,6 +206,7 @@ internal class ArtistAvatarStore(
     private companion object {
         const val MAX_IMAGE_BYTES = 2_000_000
         const val CACHE_TTL = 30L * 24 * 60 * 60 * 1000
+        const val TOUCH_INTERVAL_MS = 24L * 60 * 60 * 1000
         const val NEGATIVE_TTL = 10L * 60 * 1000
     }
 }

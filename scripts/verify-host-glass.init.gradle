@@ -1,0 +1,22 @@
+// Run with -PhostArchive=<local SPW archive> [-PglassOutput=<png path>].
+allprojects {
+    afterEvaluate {
+        def hostArchive = providers.gradleProperty('hostArchive')
+        extensions.getByName('kotlin').sourceSets.getByName('test').kotlin.srcDir(file('scripts/host-validation'))
+        dependencies.add('testImplementation', 'org.jetbrains.skiko:skiko-awt:0.150.1')
+        tasks.register('verifyHostLiquidGlass', Test) {
+            dependsOn tasks.named('testClasses')
+            testClassesDirs = sourceSets.test.output.classesDirs
+            classpath = files(hostArchive.get()) + sourceSets.test.runtimeClasspath
+            filter.includeTestsMatching('dev.saltartist.ui.HostLiquidGlassRuntimeTest')
+            systemProperty 'java.awt.headless', 'true'
+            systemProperty 'host.archive', file(hostArchive.get()).canonicalPath
+            systemProperty 'host.version', providers.gradleProperty('hostVersion').getOrElse('1.21.0')
+            systemProperty 'skiko.library.path', file(hostArchive.get()).parentFile.canonicalPath
+            systemProperty 'glass.output', providers.gradleProperty('glassOutput').getOrElse(file('build/host-glass.png').canonicalPath)
+            jvmArgs '--enable-native-access=ALL-UNNAMED'
+            outputs.upToDateWhen { false }
+            testLogging { events 'passed', 'failed'; showStandardStreams = true; exceptionFormat 'full' }
+        }
+    }
+}

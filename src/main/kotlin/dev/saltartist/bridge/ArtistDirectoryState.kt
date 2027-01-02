@@ -113,17 +113,43 @@ internal fun directoryArtistsFromState(ready: Any, rows: NativeArtistRows = Nati
 }
 
 internal fun directoryStatistics(tracks: List<ArtistTrack>): Map<String, DirectoryStats> {
-    val grouped = linkedMapOf<String, MutableMap<String, ArtistTrack>>()
+    class Accumulator(
+        val trackIds: HashSet<String> = HashSet(),
+        val albums: HashSet<String> = HashSet(),
+        var added: Long = 0L,
+        var coverId: String = "",
+    )
+    val grouped = HashMap<String, Accumulator>()
+    val seenKeys = HashSet<String>(6)
     for (track in tracks) {
-        val names = listOf(track.artist, track.albumArtist).flatMap { listOf(it) + splitArtistNames(it) }
-            .filter(String::isNotBlank).map(::artistIdentityKey).distinct()
-        for (name in names) grouped.getOrPut(name) { linkedMapOf() }[track.id] = track
+        seenKeys.clear()
+        if (track.artist.isNotBlank()) {
+            seenKeys.add(artistIdentityKey(track.artist))
+            for (part in splitArtistNames(track.artist)) {
+                if (part.isNotBlank()) seenKeys.add(artistIdentityKey(part))
+            }
+        }
+        if (track.albumArtist.isNotBlank()) {
+            seenKeys.add(artistIdentityKey(track.albumArtist))
+            for (part in splitArtistNames(track.albumArtist)) {
+                if (part.isNotBlank()) seenKeys.add(artistIdentityKey(part))
+            }
+        }
+        val albumKey = "${track.album}\u0000${track.albumArtist.ifBlank { track.artist }}"
+        val addedTime = track.libraryAddedTime.coerceAtLeast(0L)
+        for (nameKey in seenKeys) {
+            val acc = grouped.getOrPut(nameKey) { Accumulator() }
+            if (acc.trackIds.add(track.id)) {
+                acc.albums.add(albumKey)
+                if (addedTime > acc.added) acc.added = addedTime
+                if (acc.coverId.isEmpty()) acc.coverId = track.id
+            } else if (addedTime > acc.added) {
+                acc.added = addedTime
+            }
+        }
     }
-    return grouped.mapValues { (_, source) ->
-        val items = source.values
-        DirectoryStats(items.size, items.map { it.album to it.albumArtist.ifBlank { it.artist } }.distinct().size,
-            items.maxOfOrNull { it.libraryAddedTime.coerceAtLeast(0) } ?: 0,
-            items.firstOrNull()?.id.orEmpty())
+    return grouped.mapValues { (_, acc) ->
+        DirectoryStats(acc.trackIds.size, acc.albums.size, acc.added, acc.coverId)
     }
 }
 
@@ -133,16 +159,35 @@ internal fun orderDirectoryArtists(
 ): List<DirectoryArtist> {
     val favoriteKeys = favorites.mapTo(hashSetOf(), ::artistIdentityKey)
     val collator = Collator.getInstance(Locale.SIMPLIFIED_CHINESE)
-    val names = Comparator<DirectoryArtist> { a, b -> collator.compare(a.name, b.name) }
+    val needle = query.trim()
+    data class SortEntry(
+        val artist: DirectoryArtist,
+        val key: String,
+        val collation: java.text.CollationKey,
+        val favorite: Boolean,
+        val stat: DirectoryStats?,
+    )
+    val entries = source.mapNotNull { artist ->
+        if (preferences.isHidden(artist.name) || (needle.isNotEmpty() && !artist.name.contains(needle, ignoreCase = true))) {
+            return@mapNotNull null
+        }
+        val key = artistIdentityKey(artist.name)
+        SortEntry(
+            artist = artist,
+            key = key,
+            collation = collator.getCollationKey(artist.name),
+            favorite = artist.favorite || key in favoriteKeys,
+            stat = stats[key],
+        )
+    }
+    val names = Comparator<SortEntry> { a, b -> a.collation.compareTo(b.collation) }
     val comparator = when (preferences.sort) {
         ArtistDirectorySort.NAME -> names
         ArtistDirectorySort.NAME_DESC -> names.reversed()
-        ArtistDirectorySort.ADDED -> compareByDescending<DirectoryArtist> { stats[artistIdentityKey(it.name)]?.added ?: 0L }.then(names)
-        ArtistDirectorySort.TRACKS -> compareByDescending<DirectoryArtist> { stats[artistIdentityKey(it.name)]?.tracks ?: 0 }.then(names)
-        ArtistDirectorySort.ALBUMS -> compareByDescending<DirectoryArtist> { stats[artistIdentityKey(it.name)]?.albums ?: 0 }.then(names)
+        ArtistDirectorySort.ADDED -> compareByDescending<SortEntry> { it.stat?.added ?: 0L }.then(names)
+        ArtistDirectorySort.TRACKS -> compareByDescending<SortEntry> { it.stat?.tracks ?: 0 }.then(names)
+        ArtistDirectorySort.ALBUMS -> compareByDescending<SortEntry> { it.stat?.albums ?: 0 }.then(names)
     }
-    val filtered = source.filter { !preferences.isHidden(it.name) && it.name.contains(query.trim(), ignoreCase = true) }
-    val sorted = filtered.sortedWith(if (favoritesFirst)
-        compareBy<DirectoryArtist> { !it.favorite && artistIdentityKey(it.name) !in favoriteKeys }.then(comparator) else comparator)
-    return sorted
+    val finalComparator = if (favoritesFirst) compareBy<SortEntry> { !it.favorite }.then(comparator) else comparator
+    return entries.sortedWith(finalComparator).map { it.artist }
 }

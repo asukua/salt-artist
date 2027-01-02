@@ -22,6 +22,7 @@ class ArtistSettingsTest {
         assertEquals("", settings.artistIdentityOverrides)
         assertEquals(listOf("US", "JP", "CN"), settings.identityPolicy.storefrontOrder)
         assertTrue(settings.animatedHero)
+        assertFalse(settings.autoClearCacheAfter30Days)
         assertEquals(listOf("US", "JP", "CN"), settings.visualPolicy.countries)
         assertTrue(settings.visualPolicy.automaticLanguage)
     }
@@ -63,8 +64,11 @@ class ArtistSettingsTest {
             ArtistSettings.KEY_ANIMATED_HERO to "false",
             ArtistSettings.KEY_VISUAL_STOREFRONT to "../../evil",
             ArtistSettings.KEY_VISUAL_LANGUAGE to "unknown",
+            ArtistSettings.KEY_AUTO_CLEAR_CACHE_30D to "true",
         ))
         assertTrue(settings.preferChineseBiography)
+        assertFalse(settings.autoClearCacheAfter30Days)
+        assertTrue(artistSettingsFromValues(mapOf(ArtistSettings.KEY_AUTO_CLEAR_CACHE_30D to true)).autoClearCacheAfter30Days)
         assertTrue(settings.favoritesFirst)
         assertTrue(settings.recognizeAliases)
         assertEquals("", settings.artistIdentityOverrides)
