@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "dev.saltartist"
-version = "0.5.2"
+version = "0.5.3"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_25
@@ -55,9 +55,8 @@ spmod {
     PluginVersion = project.version.toString()
     PluginProvider = "asukua"
     PluginName = "Salt Artist"
-    // Manifest 只安全承载 ASCII；中文描述会在宿主插件列表里变成乱码。
-    // 描述控制在 50 字符内，避免 MANIFEST 72 字节换行把单词截断成 "wir\n ed"。
-    PluginDescription = "Apple Music style artist page for Salt Player"
+    // 描述控制在 72 UTF-8 字节内，避免 MANIFEST 折行截断多字节字符。
+    PluginDescription = "为spw添加AM艺人界面美化"
     PluginOpenSourceUrl = "https://github.com/asukua/salt-artist"
     PluginHasConfig = true
     PluginPermissions = listOf(PluginPermission.CLASS_TRANSFORM, PluginPermission.LIBRARY_READ)
